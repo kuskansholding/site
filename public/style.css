@@ -38,3 +38,15 @@ dl{display:grid;grid-template-columns:auto 1fr;gap:5px 12px;margin:6px 0}dt{colo
 .tssarrow div{color:#b0307a;font-size:20px;text-align:center}
 #coords{position:absolute;right:8px;bottom:20px;z-index:999;background:#fffd;padding:2px 8px;border-radius:4px;font-size:12px}
 @media(max-width:700px){#panel{top:45%;width:100%}#timeline{left:50%;width:calc(100% - 16px)}#status,.logo,#coords{display:none}}
+/* Rota planlayici */
+.tabs{display:flex;margin:6px 0 10px;border:1px solid #12827a;border-radius:8px;overflow:hidden}
+.tabs button{flex:1;border:0;border-radius:0}.tabs button.on{background:#12827a;color:#fff}
+.stop{position:relative;display:flex;gap:6px;align-items:center;margin:6px 0}
+.stop b{flex:none;width:24px;height:24px;border-radius:50%;background:#0d3b45;color:#fff;font:700 12px/24px system-ui;text-align:center}
+.stop input{flex:1;min-width:0}.stop button{padding:4px 9px}
+.stop .sug{position:absolute;top:100%;left:30px;right:0;z-index:10;background:#fff;box-shadow:0 6px 20px #0004;max-height:240px;overflow:auto}
+.sug div{padding:7px 10px;cursor:pointer;border-bottom:1px solid #e6edf0}.sug div:hover,.sug div.sel{background:#e8f6f4}
+select{font:inherit;border:1px solid #c5d3d8;border-radius:6px;padding:6px;background:#fff;color:#16303b}
+#gates label{justify-content:flex-start;margin:4px 0}
+.card{background:#f0f7f7;border:1px solid #cfe3e3;border-radius:8px;padding:8px 10px;margin:8px 0}
+.card .row{margin:6px 0 0}

@@ -10,7 +10,7 @@
 <body>
 <header>
   <b class="logo">≋ RotaDalga</b>
-  <button data-panel="route">📏 Rota çiz</button>
+  <button data-panel="route">🧭 Rota planla</button>
   <button data-panel="port">⚓ Liman / Yanaşma</button>
   <div class="searchbox"><input id="search" placeholder="Gemi adı, MMSI veya liman ara" autocomplete="off"><div id="results" hidden></div></div>
   <span id="status">AIS bekleniyor…</span>
@@ -34,9 +34,20 @@
     <button id="close" title="Kapat">×</button>
     <section id="p-ship"></section>
     <section id="p-route">
-      <h2>Rota</h2>
-      <p class="hint">Haritaya tıkla: nokta ekle. Noktayı sürükle: taşı. Çizgideki küçük yuvarlağı sürükle: araya nokta ekle. Noktaya sağ tıkla: sil.</p>
-      <div class="row"><button id="draw" class="primary">Çizimi bitir</button><button id="undo">Geri al</button><button id="clear">Sil</button><button id="reverse">Ters çevir</button></div>
+      <h2>Rota planlayıcı</h2>
+      <div class="tabs"><button id="m-auto" class="on">Otomatik rota</button><button id="m-manual">Elle çiz</button></div>
+      <div id="autobox">
+        <div id="stops"></div>
+        <div class="row"><button id="addstop">+ Ara nokta</button><button id="swap">⇅ Yön değiştir</button><button id="newroute">Temizle</button></div>
+        <label>ECA bölgeleri<select id="eca"><option value="izin">Serbest (en kısa)</option><option value="az">Mümkün olduğunca az</option><option value="yok">Hiç girme</option></select></label>
+        <details><summary>Kanal ve boğazlar</summary><div id="gates"></div></details>
+        <div id="routeinfo"></div>
+        <p class="hint">Liman yaz ya da haritaya tıkla. Rota çizgisini tutup sürükleyerek araya nokta ekle; ara noktaya sağ tıklayınca silinir.</p>
+      </div>
+      <div id="manualbox" hidden>
+        <p class="hint">Haritaya tıkla: nokta ekle. Noktayı sürükle: taşı. Çizgideki küçük yuvarlağı sürükle: araya nokta ekle. Noktaya sağ tıkla: sil.</p>
+        <div class="row"><button id="draw" class="primary">Çizimi bitir</button><button id="undo">Geri al</button><button id="clear">Sil</button><button id="reverse">Ters çevir</button></div>
+      </div>
       <div id="total"></div>
       <label>Hız (knot)<input id="speed" type="number" value="12" min="1" max="40"></label>
       <label>Kalkış<input id="depart" type="datetime-local"></label>
@@ -60,7 +71,7 @@
       <label>Trafik ayrım şeritleri<input id="tss" type="checkbox" checked></label>
       <label>Deniz işaretleri<input id="seamarks" type="checkbox" checked></label>
       <p class="warn">Yalnızca ön bilgidir, seyir cihazı değildir. Ayrım şeritleri gönüllü harita verisinden gelir, eksik veya yanlış olabilir. Resmi harita ve kaptan kararı esastır.</p>
-      <p class="hint">Hava: <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a> (CC BY 4.0) · AIS: <a href="https://openwaters.io/ais/faq/license/" target="_blank" rel="noopener">Open Waters ve kaynakları</a> · Ayrım şeritleri: © OpenStreetMap katkıcıları</p>
+      <p class="hint">Hava: <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a> (CC BY 4.0) · AIS: <a href="https://openwaters.io/ais/faq/license/" target="_blank" rel="noopener">Open Waters ve kaynakları</a> · Ayrım şeritleri: © OpenStreetMap katkıcıları · Deniz yolu ağı: <a href="https://github.com/eurostat/searoute" target="_blank" rel="noopener">Eurostat searoute</a> (EUPL-1.2) · Limanlar: marchah/sea-ports (MIT)</p>
     </section>
   </aside>
   <div id="coords"></div>
@@ -72,5 +83,6 @@
 <script src="weather.js"></script>
 <script src="tss.js"></script>
 <script src="app.js"></script>
+<script src="rota.js"></script>
 </body>
 </html>
