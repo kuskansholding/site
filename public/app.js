@@ -240,6 +240,8 @@ function select(s) {
   const runId = ++photoRun;
   const row = (k, v) => `<dt>${k}</dt><dd>${esc(v ?? '–')}</dd>`;
   const lookup = shipLookupId(s);
+  const ageText = s.age != null ? `${s.age} sn önce` : null;
+  const hasCoords = s.lat != null && s.lon != null && Number.isFinite(Number(s.lat)) && Number.isFinite(Number(s.lon));
   $('p-ship').innerHTML =
     `<div id="ship-photo-wrap" style="margin-bottom:8px;display:none"><img id="ship-photo" alt="${esc(s.name || 'Gemi')}" style="width:100%;max-height:170px;object-fit:cover;border-radius:8px;display:block"></div>` +
     `<h2><span style="color:${typeOf(s.type)[2]}">▲</span> ${esc(s.name || 'İsimsiz gemi')}</h2><dl>` +
@@ -247,13 +249,13 @@ function select(s) {
     row('Tür', typeOf(s.type)[1]) + row('MMSI', s.mmsi) + row('IMO', s.imo) + row('Çağrı işareti', s.call) +
     row('Durum', NAV[s.nav]) + row('Hız (kn)', s.sog) + row('Rota (°)', s.cog) + row('Pruva (°)', s.hdg) +
     row('Boy × en (m)', s.length ? `${s.length} × ${s.beam ?? '?'}` : null) + row('Su çekimi (m)', s.draught) +
-    row('Konum', `${s.lat.toFixed(4)}, ${s.lon.toFixed(4)}`) + row('Son sinyal', `${s.age} sn önce`) +
+    row('Konum', hasCoords ? `${Number(s.lat).toFixed(4)}, ${Number(s.lon).toFixed(4)}` : null) + row('Son sinyal', ageText) +
     `</dl><div class="row"><button id="here">Rotayı buradan başlat</button><button id="shipwx">Bu konumun havası</button></div>` +
     (lookup ? `<div class="row" style="margin-top:6px"><a href="https://www.vesselfinder.com/vessels/details/${lookup}" target="_blank" rel="noopener">VesselFinder'da Gör</a><a href="https://www.marinetraffic.com/en/ais/details/ships/mmsi:${encodeURIComponent(String(s.mmsi))}" target="_blank" rel="noopener">MarineTraffic</a></div>` : '');
-  $('here').onclick = () => startFrom(s);
-  $('shipwx').onclick = () => { openPanel('port'); port({ lat: s.lat, lon: s.lon }); };
+  $('here').onclick = () => { if (!hasCoords) return flash('Bu kaydın konumu yok.'); startFrom(s); };
+  $('shipwx').onclick = () => { if (!hasCoords) return flash('Bu kaydın konumu yok.'); openPanel('port'); port({ lat: Number(s.lat), lon: Number(s.lon) }); };
   openPanel('ship');
-  showVoyage(s);
+  if (hasCoords) showVoyage(s);
 
   fetchShipPhoto(s).then((url) => {
     if (runId !== photoRun || selected?.mmsi !== s.mmsi || !url) return;
@@ -265,7 +267,12 @@ function select(s) {
     }
   });
 }
-function goShip(s) { map.setView([s.lat, s.lon], 12); select(s); }
+function goShip(s) {
+  const hasCoords = s?.lat != null && s?.lon != null && Number.isFinite(Number(s.lat)) && Number.isFinite(Number(s.lon));
+  if (hasCoords) map.setView([Number(s.lat), Number(s.lon)], 12);
+  else flash('Bu kaydın son konumu yok; katalog bilgileri gösteriliyor.');
+  select(s);
+}
 
 // Ucretsiz anahtarin alan siniri 400 derece kare
 function viewBox() {
@@ -314,8 +321,16 @@ $('search').oninput = () => {
       fetch('https://geocoding-api.open-meteo.com/v1/search?count=5&language=tr&name=' + encodeURIComponent(q)).then((r) => r.json()).catch(() => ({})),
     ]);
     if (mine !== searchRun) return;
-    const items = [...(a.ships || []).map((s) => ({ label: `▲ ${s.name || s.mmsi}`, go: () => goShip(s) })),
-      ...(b.results || []).map((r) => ({ label: `⚓ ${r.name} ${r.country ? '· ' + r.country : ''}`, go: () => map.setView([r.latitude, r.longitude], 12) }))];
+    const items = [
+      ...(a.ships || []).map((s) => ({
+        label: `▲ ${s.name || s.mmsi}${s.source === 'catalog' ? ' · son kayıt' : ''}`,
+        go: () => goShip(s),
+      })),
+      ...(b.results || []).map((r) => ({
+        label: `⚓ ${r.name} ${r.country ? '· ' + r.country : ''}`,
+        go: () => map.setView([r.latitude, r.longitude], 12),
+      })),
+    ];
     $('results').innerHTML = items.map((x) => `<div>${esc(x.label)}</div>`).join('') || '<div>Sonuç yok</div>';
     $('results').hidden = false;
     [...$('results').children].forEach((el, i) => (el.onclick = () => { $('results').hidden = true; items[i]?.go(); }));
