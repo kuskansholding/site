@@ -142,6 +142,11 @@ function ensureLocalWx() {
     localWx = createWeatherLayer(map, (t) => {
       if (t) $('wxtime').textContent = t;
     });
+    const wxPane = map.getPane?.('overlayPane') || $('windy')?.querySelector('.leaflet-overlay-pane');
+    if (wxPane) {
+      wxPane.style.zIndex = '450';
+      wxPane.style.pointerEvents = 'none';
+    }
   }
   return localWx;
 }
@@ -155,30 +160,31 @@ function getAllowedOverlays() {
   return [];
 }
 
-function toggleWindyVisuals(show) {
+function clearWindyVisualLock() {
   const box = $('windy');
   if (!box) return;
-  const nodes = box.querySelectorAll('canvas, [class*="overlay"], [class*="particle"], [class*="wind"]');
-  nodes.forEach((el) => {
+  box.querySelectorAll('canvas, [class*="overlay"], [class*="particle"], [class*="wind"]').forEach((el) => {
     if (el.closest('.leaflet-marker-pane, .leaflet-popup-pane, .leaflet-tooltip-pane')) return;
-    el.style.opacity = show ? '' : '0';
-    el.style.visibility = show ? '' : 'hidden';
+    el.style.removeProperty('opacity');
+    el.style.removeProperty('visibility');
   });
 }
 
 function setWindyOverlay(nextMode) {
   const allowed = getAllowedOverlays();
-  const wxFallback = ensureLocalWx();
+  const wxLayer = ensureLocalWx();
+  clearWindyVisualLock();
 
   if (!nextMode) {
-    toggleWindyVisuals(false);
-    wxFallback?.setMode('');
+    wxLayer?.setMode?.('');
+    if (windyStore && (!allowed.length || allowed.includes('wind'))) {
+      try { windyStore.set('overlay', 'wind'); } catch {}
+    }
     return;
   }
 
   if (nextMode === 'wind' || nextMode === 'gust') {
-    wxFallback?.setMode('');
-    toggleWindyVisuals(true);
+    wxLayer?.setMode?.('');
     const target = (nextMode === 'gust' && allowed.includes('gust')) ? 'gust' : 'wind';
     if (windyStore && (!allowed.length || allowed.includes(target))) {
       try { windyStore.set('overlay', target); } catch {}
@@ -189,13 +195,11 @@ function setWindyOverlay(nextMode) {
   if (nextMode === 'wave') {
     const windyWave = ['waves', 'swell'].find((k) => allowed.includes(k));
     if (windyWave && windyStore) {
-      wxFallback?.setMode('');
-      toggleWindyVisuals(true);
+      wxLayer?.setMode?.('');
       try { windyStore.set('overlay', windyWave); return; } catch {}
     }
-    toggleWindyVisuals(false);
-    wxFallback?.setMode('wave');
-    wxFallback?.setTime(sliderTime());
+    wxLayer?.setMode?.('wave');
+    wxLayer?.setTime?.(sliderTime());
   }
 }
 
@@ -212,13 +216,13 @@ document.querySelectorAll('#layers button').forEach((b) => (b.onclick = () => {
   }
   const t = sliderTime();
   $('wxtime').textContent = when(t);
-  localWx?.setTime(t);
+  localWx?.setTime?.(t);
 }));
 
 const moveTime = () => {
   const t = sliderTime();
   $('wxtime').textContent = when(t);
-  localWx?.setTime(t);
+  localWx?.setTime?.(t);
   if (windyStore) { try { windyStore.set('timestamp', t); } catch {} }
 };
 $('wxhour').oninput = moveTime;
