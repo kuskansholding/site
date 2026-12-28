@@ -106,18 +106,24 @@ async function fetchShipPhoto(s) {
   if (!key) return null;
   if (photoCache.has(key)) return photoCache.get(key);
 
+  const badWords = /(map|chart|diagram|flag|stamp|coat|logo|plan|blueprint|schematic)/i;
   const queries = [
-    s?.imo ? `IMO ${s.imo}` : null,
-    s?.name ? `${s.name} ship` : null,
+    s?.imo ? `"${s.imo}" ship` : null,
+    s?.name ? `"${s.name}" vessel OR ship OR tanker OR cargo` : null,
   ].filter(Boolean);
 
   for (const q of queries) {
     try {
-      const url = `https://commons.wikimedia.org/w/api.php?action=query&origin=*&format=json&generator=search&gsrnamespace=6&gsrlimit=1&gsrsearch=${encodeURIComponent(q)}&prop=imageinfo&iiprop=url&iiurlwidth=420`;
+      const url = `https://commons.wikimedia.org/w/api.php?action=query&origin=*&format=json&generator=search&gsrnamespace=6&gsrlimit=5&gsrsearch=${encodeURIComponent(q)}&prop=imageinfo&iiprop=url&iiurlwidth=420`;
       const res = await fetch(url);
       const data = await res.json();
       const pages = Object.values(data?.query?.pages || {});
-      const thumb = pages[0]?.imageinfo?.[0]?.thumburl || pages[0]?.imageinfo?.[0]?.url || null;
+      const hit = pages.find((p) => {
+        const title = String(p?.title || '');
+        const mime = String(p?.imageinfo?.[0]?.mime || '');
+        return mime.startsWith('image/') && !badWords.test(title);
+      });
+      const thumb = hit?.imageinfo?.[0]?.thumburl || hit?.imageinfo?.[0]?.url || null;
       if (thumb) {
         photoCache.set(key, thumb);
         return thumb;
@@ -243,6 +249,7 @@ $('keybtn').onclick = async () => {
 const sliderTime = () => Math.ceil(Date.now() / HOUR) * HOUR + +$('wxhour').value * HOUR;
 let mode = '', playing = null, localWx = null;
 let vfBaseLayer = null, vfSeamarkLayer = null, waveHeatLayer = null, waveFetchTimer = null, waveToken = 0;
+let waveBackoffUntil = 0, lastWaveFetchAt = 0;
 const waveCache = new Map();
 const stop = () => { clearInterval(playing); playing = null; $('play').textContent = '▶'; };
 
@@ -300,26 +307,35 @@ function ensureVfLayers() {
 
 async function refreshWaveGrid() {
   if (mode !== 'wave' || !map || !waveHeatLayer) return;
+  const now = Date.now();
+  if (now < waveBackoffUntil || now - lastWaveFetchAt < 15000) return;
+
   const token = ++waveToken;
   const b = map.getBounds();
-  const z = Math.max(4, Math.min(10, map.getZoom()));
+  const z = Math.max(4, Math.min(9, map.getZoom()));
   const hourKey = Math.floor(sliderTime() / HOUR);
-  const latStep = Math.max(0.6, (b.getNorth() - b.getSouth()) / 4);
-  const lonStep = Math.max(0.6, (b.getEast() - b.getWest()) / 5);
+  const latStep = Math.max(1.2, (b.getNorth() - b.getSouth()) / 3);
+  const lonStep = Math.max(1.2, (b.getEast() - b.getWest()) / 4);
   const ptsGrid = [];
-  for (let i = 0; i <= 4; i++) {
-    for (let j = 0; j <= 5; j++) {
+  for (let i = 0; i <= 3; i++) {
+    for (let j = 0; j <= 4; j++) {
       ptsGrid.push({
         lat: Number((b.getSouth() + i * latStep).toFixed(2)),
         lon: Number((b.getWest() + j * lonStep).toFixed(2)),
       });
     }
   }
+
+  lastWaveFetchAt = now;
   try {
     const lats = ptsGrid.map((p) => p.lat).join(',');
     const lons = ptsGrid.map((p) => p.lon).join(',');
     const url = `https://marine-api.open-meteo.com/v1/marine?latitude=${lats}&longitude=${lons}&hourly=wave_height&timezone=UTC`;
     const res = await fetch(url);
+    if (res.status === 429) {
+      waveBackoffUntil = Date.now() + 60000;
+      return;
+    }
     const data = await res.json();
     if (token !== waveToken || mode !== 'wave') return;
     const list = Array.isArray(data) ? data : [data];
@@ -338,7 +354,9 @@ async function refreshWaveGrid() {
       waveCache.set(`${z}/${x}/${y}/${hourKey}`, h);
     });
     waveHeatLayer.redraw?.();
-  } catch { /* marine api erisimi yoksa sessizce default haritada kal */ }
+  } catch {
+    waveBackoffUntil = Date.now() + 30000;
+  }
 }
 
 function setWindyWindVisible(visible) {
@@ -384,7 +402,6 @@ function applyModeLayer(nextMode) {
   const showSeamarks = $('seamarks')?.checked ?? true;
 
   if (!nextMode) {
-    // HARİTA: VesselFinder tarzı default harita
     setWindyWindVisible(false);
     wxLayer?.setMode?.('');
     toggleLayer(waveHeatLayer, false);
@@ -394,7 +411,6 @@ function applyModeLayer(nextMode) {
   }
 
   if (nextMode === 'wind' || nextMode === 'gust') {
-    // RÜZGAR / ANİ RÜZGAR: Windy renkli rüzgar haritası
     toggleLayer(vfBaseLayer, false);
     toggleLayer(vfSeamarkLayer, false);
     toggleLayer(waveHeatLayer, false);
@@ -407,7 +423,6 @@ function applyModeLayer(nextMode) {
   }
 
   if (nextMode === 'wave') {
-    // DALGA: Default harita + Open-Meteo dalga boyuna göre yoğunluk katmanı (yoksa sadece default harita)
     setWindyWindVisible(false);
     toggleLayer(vfBaseLayer, true);
     toggleLayer(vfSeamarkLayer, showSeamarks);
@@ -445,7 +460,7 @@ const moveTime = () => {
   localWx?.setTime?.(t);
   if (mode === 'wave') {
     clearTimeout(waveFetchTimer);
-    waveFetchTimer = setTimeout(refreshWaveGrid, 200);
+    waveFetchTimer = setTimeout(refreshWaveGrid, 800);
   }
   if (windyStore) { try { windyStore.set('timestamp', t); } catch {} }
 };
@@ -678,7 +693,7 @@ windyInit({
     loadShips();
     if (mode === 'wave') {
       clearTimeout(waveFetchTimer);
-      waveFetchTimer = setTimeout(refreshWaveGrid, 250);
+      waveFetchTimer = setTimeout(refreshWaveGrid, 800);
     }
   });
   map.on('mousemove', (e) => ($('coords').textContent = `${e.latlng.lat.toFixed(4)}, ${e.latlng.wrap().lng.toFixed(4)}`));
