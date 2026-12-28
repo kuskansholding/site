@@ -27,10 +27,10 @@ function openPanel(name) {
   document.querySelectorAll('#panel section').forEach((x) => (x.hidden = x.id !== 'p-' + name));
   document.querySelectorAll('header [data-panel]').forEach((b) => b.classList.toggle('on', b.dataset.panel === name));
   setDrawing(name === 'route' && routeMode === 'manual');
-  if (name !== 'ship') trackLayer?.clearLayers();
+  if (name !== 'ship') { trackLayer?.clearLayers(); setVoyageFocus?.(false); }
 }
 document.querySelectorAll('header [data-panel]').forEach((b) => (b.onclick = () => openPanel(tab === b.dataset.panel ? null : b.dataset.panel)));
-$('close').onclick = () => { openPanel(null); trackLayer?.clearLayers(); };
+$('close').onclick = () => { openPanel(null); trackLayer?.clearLayers(); setVoyageFocus?.(false); };
 
 /* ---------- Gemiler ---------- */
 const TYPES = [['cargo', 'Kargo', '#3a8f4d'], ['tanker', 'Tanker', '#c0392b'], ['pax', 'Yolcu', '#2471c4'], ['fish', 'Balıkçı', '#d68910'], ['other', 'Diğer / bilinmiyor', '#5d6d7e']];
@@ -170,6 +170,7 @@ function drawShipsNow() {
   const seen = new Set();
   const cellPx = z < 9 ? 14 : z < 11 ? 9 : 0;
   const usedCells = new Set();
+  const focusOn = document.body.classList.contains('voyage-focus');
 
   const ordered = [...ships].sort((a, b) => {
     if (selected?.mmsi === a.mmsi) return 1;
@@ -195,9 +196,10 @@ function drawShipsNow() {
     seen.add(s.mmsi);
     const ic = shipIcon(s);
     const zOffset = selected?.mmsi === s.mmsi ? 900 : Math.min(400, Math.round((s.sog || 0) * 10));
+    const op = focusOn ? (selected?.mmsi === s.mmsi ? 1 : 0.16) : 1;
     let m = markers.get(s.mmsi);
     if (!m) {
-      m = L.marker(ll, { icon: ic, zIndexOffset: zOffset })
+      m = L.marker(ll, { icon: ic, zIndexOffset: zOffset, opacity: op })
         .on('mouseover', () => {
           if (!m._bound) {
             m.bindTooltip(shipTooltipText(m.ship), { direction: 'top', offset: [0, -8] });
@@ -213,7 +215,7 @@ function drawShipsNow() {
       m._iconKey = ic.options.html;
       markers.set(s.mmsi, m);
     } else {
-      m.setLatLng(ll).setZIndexOffset(zOffset);
+      m.setLatLng(ll).setZIndexOffset(zOffset).setOpacity(op);
       if (m._iconKey !== ic.options.html) {
         m.setIcon(ic);
         m._iconKey = ic.options.html;
