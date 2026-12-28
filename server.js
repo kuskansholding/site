@@ -25,6 +25,69 @@ function allowed(req) {
 }
 const STALE_MS = 20 * 60 * 1000, MAX_SHIPS = 4000;
 
+// Open-Meteo Marine proxy onbellek ve 429 korumasi
+const MARINE_TTL_MS = 30 * 60 * 1000;
+const MARINE_BACKOFF_MS = 5 * 60 * 1000;
+const marineCache = new Map();
+const marineInflight = new Map();
+let marineBackoffUntil = 0;
+
+function snapCoordList(raw) {
+  return String(raw || '')
+    .split(',')
+    .map((x) => Number(x.trim()))
+    .filter((n) => Number.isFinite(n) && Math.abs(n) <= 180)
+    .slice(0, 30)
+    .map((n) => (Math.round(n * 4) / 4).toFixed(2));
+}
+
+async function fetchMarineCached(lats, lons, hourly) {
+  const key = `${lats.join(',')}|${lons.join(',')}|${hourly}`;
+  const now = Date.now();
+  const hit = marineCache.get(key);
+  if (hit && now - hit.ts < MARINE_TTL_MS) return { status: 200, data: hit.data, cached: true };
+
+  if (now < marineBackoffUntil) {
+    if (hit) return { status: 200, data: hit.data, cached: true, stale: true };
+    return { status: 429, error: 'Hava servisi istek sınırı doldu, biraz bekle.', retryAfterSec: Math.ceil((marineBackoffUntil - now) / 1000) };
+  }
+
+  if (marineInflight.has(key)) return marineInflight.get(key);
+
+  const task = (async () => {
+    try {
+      const qs = new URLSearchParams({
+        latitude: lats.join(','),
+        longitude: lons.join(','),
+        hourly,
+        timezone: 'UTC',
+      });
+      const r = await fetch(`https://marine-api.open-meteo.com/v1/marine?${qs}`, { signal: AbortSignal.timeout(15000) });
+      if (r.status === 429) {
+        marineBackoffUntil = Date.now() + MARINE_BACKOFF_MS;
+        if (hit) return { status: 200, data: hit.data, cached: true, stale: true };
+        return { status: 429, error: 'Hava servisi istek sınırı doldu, biraz bekle.', retryAfterSec: Math.ceil(MARINE_BACKOFF_MS / 1000) };
+      }
+      if (!r.ok) {
+        if (hit) return { status: 200, data: hit.data, cached: true, stale: true };
+        return { status: r.status, error: `Marine API hatası (${r.status})` };
+      }
+      const data = await r.json();
+      marineCache.set(key, { ts: Date.now(), data });
+      if (marineCache.size > 300) marineCache.delete(marineCache.keys().next().value);
+      return { status: 200, data, cached: false };
+    } catch {
+      if (hit) return { status: 200, data: hit.data, cached: true, stale: true };
+      return { status: 502, error: 'Marine API erişilemiyor.' };
+    } finally {
+      marineInflight.delete(key);
+    }
+  })();
+
+  marineInflight.set(key, task);
+  return task;
+}
+
 const normSearch = (s) => String(s || '')
   .replace(/İ/g, 'i').replace(/I/g, 'i').replace(/ı/g, 'i')
   .replace(/Ğ/g, 'g').replace(/ğ/g, 'g')
@@ -72,8 +135,6 @@ const stmtUpsert = db.prepare(`
     length = COALESCE(excluded.length, vessel_catalog.length),
     beam = COALESCE(excluded.beam, vessel_catalog.beam),
     draught = COALESCE(excluded.draught, vessel_catalog.draught),
-    dest = COALESCE(excluded.dest, vessel_catalog.dest),
-    eta = COALESCE(excluded.eta, vessel_catalog.eta),
     lat = COALESCE(excluded.lat, vessel_catalog.lat),
     lon = COALESCE(excluded.lon, vessel_catalog.lon),
     seen = MAX(COALESCE(excluded.seen, 0), COALESCE(vessel_catalog.seen, 0))
@@ -221,6 +282,19 @@ http.createServer((req, res) => {
   const url = new URL(req.url, 'http://' + host);
   if (url.pathname === '/api/ports') return json(res, 200, { ports: motor.ports((url.searchParams.get('q') || '').slice(0, 60)) });
   if (url.pathname === '/api/gates') return json(res, 200, { gates: motor.gateList() });
+  if (url.pathname === '/api/marine') {
+    const lats = snapCoordList(url.searchParams.get('latitude'));
+    const lons = snapCoordList(url.searchParams.get('longitude'));
+    const hourly = (url.searchParams.get('hourly') || 'wave_height').replace(/[^a-z_,]/g, '').slice(0, 80) || 'wave_height';
+    if (!lats.length || lats.length !== lons.length) return json(res, 400, { error: 'Geçersiz koordinat.' });
+    fetchMarineCached(lats, lons, hourly)
+      .then((out) => {
+        if (out.status !== 200) return json(res, out.status, { error: out.error, retryAfterSec: out.retryAfterSec });
+        return json(res, 200, out.data);
+      })
+      .catch(() => json(res, 502, { error: 'Marine API erişilemiyor.' }));
+    return;
+  }
   if (url.pathname === '/api/route') {
     const stops = (url.searchParams.get('pts') || '').split(';').map((x) => { const [lat, lon] = x.split(',').map(Number); return { lat, lon }; });
     if (stops.length < 2 || stops.length > 12 || !stops.every((p) => Math.abs(p.lat) <= 90 && Math.abs(p.lon) <= 1000)) return json(res, 400, { error: 'Geçersiz nokta.' });
