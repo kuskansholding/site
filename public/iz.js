@@ -47,9 +47,7 @@ function sanitizeTrack(list, anchor) {
     if (out.length) {
       const last = out.at(-1);
       const d = legInfo(last, { lat: p.lat, lon }).dist;
-      // Ardindan gelen cok yakin/ayni noktalari ayikla (cizgi yogunlugunu azaltir)
       if (d < 0.05 && !p.gap) continue;
-      // Zaman damgasi varsa bariz hatali ziplamalari (10 dk icinde > 150 mil) suz
       if (last.t && p.t) {
         const dtHrs = (Date.parse(p.t) - Date.parse(last.t)) / HOUR;
         if (dtHrs > 0 && dtHrs < 0.25 && d > 150) continue;
@@ -61,10 +59,12 @@ function sanitizeTrack(list, anchor) {
   return out;
 }
 
-async function showVoyage(s) {
+async function showVoyage(s, opts = {}) {
   const mine = ++voyageRun;
   setVoyageFocus(false);
   trackLayer.clearLayers();
+  document.getElementById('voyage')?.remove();
+
   const box = document.createElement('div');
   box.id = 'voyage';
   box.className = 'card';
@@ -92,7 +92,6 @@ async function showVoyage(s) {
 
   const boundsPts = [];
 
-  // Geldiği yol: sade düz turuncu çizgi (sinyal boşlukları ince kesikli)
   let seg = [];
   const flushSolid = () => {
     if (seg.length > 1) {
@@ -113,13 +112,11 @@ async function showVoyage(s) {
   }
   flushSolid();
 
-  // Gideceği yol: sade kesikli mavi çizgi
   if (planned.length > 1) {
     L.polyline(planned, { color: '#1769e0', weight: 4.5, opacity: 1, dashArray: '8 6', className: 'voyage-focus-line', interactive: false }).addTo(trackLayer);
     boundsPts.push(...planned);
   }
 
-  // Kalkış ve varış noktaları (sade işaret + hover tooltip)
   const addPortPin = (p, refList, label, color) => {
     if (!p || !Number.isFinite(p.lat) || !Number.isFinite(p.lon)) return;
     const baseLon = refList.length ? refList.at(-1).lon : anchor;
@@ -152,4 +149,8 @@ async function showVoyage(s) {
     if (!boundsPts.length) return;
     map.fitBounds(L.latLngBounds(boundsPts), { paddingTopLeft: [innerWidth > 700 ? 410 : 20, 60], paddingBottomRight: [60, 60] });
   };
+
+  if (opts.fit && boundsPts.length) {
+    map.fitBounds(L.latLngBounds(boundsPts), { paddingTopLeft: [innerWidth > 700 ? 410 : 20, 60], paddingBottomRight: [60, 60] });
+  }
 }
