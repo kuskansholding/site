@@ -13,14 +13,14 @@ function colorOf(mode, v) {
   return ca.map((c, k) => c + (cb[k] - c) * f);
 }
 
-const WX_TTL_MS = 2 * 60 * 60 * 1000; // 2 saat
-const WX_BACKOFF_MS = 6 * 60 * 1000; // 429 sonrasi 6 dk bekleme
-const WX_STORAGE_PREFIX = 'rotadalga_wx_v1_';
+const WX_TTL_MS = 30 * 60 * 1000; // 30 dk
+const WX_BACKOFF_MS = 90 * 1000; // 429 sonrasi 90 sn bekleme
+const WX_STORAGE_PREFIX = 'rotadalga_wx_v2_';
 const cache = new Map();
 const inflight = new Map();
 const backoffUntil = { sea: 0, air: 0 };
 
-function snapCoord(v, step = 0.5) {
+function snapCoord(v, step = 0.25) {
   return (Math.round(v / step) * step).toFixed(2);
 }
 
@@ -29,27 +29,27 @@ function readWxStorage(key) {
     const raw = localStorage.getItem(WX_STORAGE_PREFIX + key);
     if (!raw) return null;
     const p = JSON.parse(raw);
-    if (!p || !Array.isArray(p.data)) return null;
+    if (!p || !Array.isArray(p.data) || !p.data.length) return null;
     return p;
   } catch { return null; }
 }
 
 function writeWxStorage(key, data) {
   try {
+    if (!Array.isArray(data) || !data.length) return;
     localStorage.setItem(WX_STORAGE_PREFIX + key, JSON.stringify({ at: Date.now(), data }));
-  } catch {
-    try {
-      Object.keys(localStorage)
-        .filter((k) => k.startsWith(WX_STORAGE_PREFIX))
-        .slice(0, 12)
-        .forEach((k) => localStorage.removeItem(k));
-      localStorage.setItem(WX_STORAGE_PREFIX + key, JSON.stringify({ at: Date.now(), data }));
-    } catch { /* sessizce gec */ }
-  }
+  } catch { /* kota doluysa sessizce gec */ }
+}
+
+function normalizeHourly(d) {
+  const arr = Array.isArray(d) ? d : [d];
+  return arr
+    .map((x) => x?.hourly)
+    .filter((h) => h && Array.isArray(h.time) && h.time.length);
 }
 
 async function fetchHours(kind, points, opts = {}) {
-  const step = opts.step ?? (points.length > 20 ? 1.0 : 0.5);
+  const step = opts.step ?? 0.25;
   const lat = points.map((p) => snapCoord(p.lat, step)).join(',');
   const lon = points.map((p) => snapCoord((((p.lon + 540) % 360) - 180), step)).join(',');
   const key = `${kind}:${lat}:${lon}`;
@@ -65,8 +65,8 @@ async function fetchHours(kind, points, opts = {}) {
 
   if (now < backoffUntil[kind]) {
     if (fallback) return fallback.data;
-    const left = Math.ceil((backoffUntil[kind] - now) / 60000);
-    throw new Error(`Hava servisi istek sınırı doldu (~${left} dk bekle).`);
+    const left = Math.ceil((backoffUntil[kind] - now) / 1000);
+    throw new Error(`Hava servisi istek sınırı doldu (${left} sn bekle).`);
   }
 
   if (inflight.has(key)) return inflight.get(key);
@@ -77,7 +77,7 @@ async function fetchHours(kind, points, opts = {}) {
 
   const task = (async () => {
     try {
-      const r = await fetch(baseUrl + '&forecast_days=8&timeformat=unixtime', { signal: AbortSignal.timeout(15000) });
+      const r = await fetch(baseUrl + '&forecast_days=7&timeformat=unixtime', { signal: AbortSignal.timeout(15000) });
       if (r.status === 429) {
         backoffUntil[kind] = Date.now() + WX_BACKOFF_MS;
         if (fallback) return fallback.data;
@@ -88,7 +88,11 @@ async function fetchHours(kind, points, opts = {}) {
         throw new Error('Hava servisi hata verdi (' + r.status + ')');
       }
       const d = await r.json();
-      const data = (Array.isArray(d) ? d : [d]).map((x) => x.hourly);
+      const data = normalizeHourly(d);
+      if (!data.length) {
+        if (fallback) return fallback.data;
+        throw new Error('Hava verisi boş döndü.');
+      }
       const entry = { at: Date.now(), data };
       cache.set(key, entry);
       if (cache.size > 120) cache.delete(cache.keys().next().value);
@@ -108,35 +112,44 @@ async function fetchHours(kind, points, opts = {}) {
 
 async function weather(points) {
   const [seaRes, airRes] = await Promise.allSettled([
-    fetchHours('sea', points, { step: 0.5 }),
-    fetchHours('air', points, { step: 0.5 }),
+    fetchHours('sea', points, { step: 0.25 }),
+    fetchHours('air', points, { step: 0.25 }),
   ]);
   const sea = seaRes.status === 'fulfilled' ? seaRes.value : null;
   const air = airRes.status === 'fulfilled' ? airRes.value : null;
   if (!sea && !air) {
     throw seaRes.reason || airRes.reason || new Error('Hava servisi istek sınırı doldu, biraz bekle.');
   }
-  return points.map((_, i) => ({ sea: sea?.[i] || null, air: air?.[i] || null }));
+  return points.map((_, i) => ({
+    sea: sea?.[i] || sea?.[0] || null,
+    air: air?.[i] || air?.[0] || null,
+  }));
 }
 
 function pickHour(h, key, ms) {
-  if (!h) return null;
-  const i = Math.round((ms / 1000 - h.time[0]) / 3600);
-  return h[key]?.[i] ?? null;
+  if (!h || !Array.isArray(h.time) || !h.time.length) return null;
+  const target = ms / 1000;
+  let bestIdx = 0;
+  let bestDiff = Math.abs(h.time[0] - target);
+  for (let i = 1; i < h.time.length; i++) {
+    const diff = Math.abs(h.time[i] - target);
+    if (diff < bestDiff) { bestDiff = diff; bestIdx = i; }
+  }
+  return h[key]?.[bestIdx] ?? null;
 }
 
 function atTime(w, ms) {
   return {
-    wave: pickHour(w.sea, 'wave_height', ms),
-    per: pickHour(w.sea, 'wave_period', ms),
-    wdir: pickHour(w.sea, 'wave_direction', ms),
-    wind: pickHour(w.air, 'wind_speed_10m', ms),
-    dir: pickHour(w.air, 'wind_direction_10m', ms),
-    gust: pickHour(w.air, 'wind_gusts_10m', ms),
+    wave: pickHour(w?.sea, 'wave_height', ms),
+    per: pickHour(w?.sea, 'wave_period', ms),
+    wdir: pickHour(w?.sea, 'wave_direction', ms),
+    wind: pickHour(w?.air, 'wind_speed_10m', ms),
+    dir: pickHour(w?.air, 'wind_direction_10m', ms),
+    gust: pickHour(w?.air, 'wind_gusts_10m', ms),
   };
 }
 
-const NX = 9, NY = 6; // 117 yerine 54 nokta (yaklasik %54 daha az API yuku)
+const NX = 9, NY = 6;
 function createWeatherLayer(map, onTime) {
   const pane = map.getContainer();
   const make = (z) => {
@@ -164,7 +177,7 @@ function createWeatherLayer(map, onTime) {
     onTime('Hava alınıyor…');
     const kind = mode === 'wave' ? 'sea' : 'air';
     try {
-      const data = await fetchHours(kind, points, { step: 1.0 });
+      const data = await fetchHours(kind, points, { step: 0.5 });
       if (mine !== run) return;
       grid = { kind, data };
       draw();
