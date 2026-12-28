@@ -237,6 +237,8 @@ function drawShips() {
 
 function select(s) {
   selected = s;
+  trackLayer?.clearLayers();
+  setVoyageFocus?.(false);
   const runId = ++photoRun;
   const row = (k, v) => `<dt>${k}</dt><dd>${esc(v ?? '–')}</dd>`;
   const lookup = shipLookupId(s);
@@ -250,12 +252,15 @@ function select(s) {
     row('Durum', NAV[s.nav]) + row('Hız (kn)', s.sog) + row('Rota (°)', s.cog) + row('Pruva (°)', s.hdg) +
     row('Boy × en (m)', s.length ? `${s.length} × ${s.beam ?? '?'}` : null) + row('Su çekimi (m)', s.draught) +
     row('Konum', hasCoords ? `${Number(s.lat).toFixed(4)}, ${Number(s.lon).toFixed(4)}` : null) + row('Son sinyal', ageText) +
-    `</dl><div class="row"><button id="here">Rotayı buradan başlat</button><button id="shipwx">Bu konumun havası</button></div>` +
+    `</dl><div class="row"><button id="showvoyage" class="primary">Yolculuğu göster</button><button id="here">Rotayı buradan başlat</button><button id="shipwx">Bu konumun havası</button></div>` +
     (lookup ? `<div class="row" style="margin-top:6px"><a href="https://www.vesselfinder.com/vessels/details/${lookup}" target="_blank" rel="noopener">VesselFinder'da Gör</a><a href="https://www.marinetraffic.com/en/ais/details/ships/mmsi:${encodeURIComponent(String(s.mmsi))}" target="_blank" rel="noopener">MarineTraffic</a></div>` : '');
+  $('showvoyage').onclick = () => {
+    if (!hasCoords) return flash('Bu kaydın konumu yok.');
+    showVoyage(s, { fit: true });
+  };
   $('here').onclick = () => { if (!hasCoords) return flash('Bu kaydın konumu yok.'); startFrom(s); };
   $('shipwx').onclick = () => { if (!hasCoords) return flash('Bu kaydın konumu yok.'); openPanel('port'); port({ lat: Number(s.lat), lon: Number(s.lon) }); };
   openPanel('ship');
-  if (hasCoords) showVoyage(s);
 
   fetchShipPhoto(s).then((url) => {
     if (runId !== photoRun || selected?.mmsi !== s.mmsi || !url) return;
