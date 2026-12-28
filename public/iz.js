@@ -11,20 +11,12 @@ function setVoyageFocus(active) {
         savedMarkers.push([id, m.options?.opacity ?? 1]);
       });
       voyageFocusState = {
-        routeOpacity: routeLayer?.options?.opacity,
-        wxOpacity: wxLayer?.options?.opacity,
         seamarksOpacity: seamarks?.options?.opacity,
         vfBaseOpacity: vfBaseLayer?.options?.opacity,
         markers: savedMarkers,
       };
     }
-    if (routeLayer && typeof routeLayer.setStyle === 'function') {
-      try { routeLayer.setStyle({ opacity: 0.14, fillOpacity: 0.08 }); } catch {}
-    }
-    if (wxLayer && typeof wxLayer.setStyle === 'function') {
-      try { wxLayer.setStyle({ opacity: 0.14, fillOpacity: 0.08 }); } catch {}
-    }
-    seamarks?.setOpacity?.(0.2);
+    seamarks?.setOpacity?.(0.18);
     vfBaseLayer?.setOpacity?.(0.45);
     markers.forEach((m, id) => {
       if (selected?.mmsi === id) {
@@ -36,12 +28,6 @@ function setVoyageFocus(active) {
   } else if (voyageFocusState) {
     const st = voyageFocusState;
     voyageFocusState = null;
-    if (routeLayer && typeof routeLayer.setStyle === 'function') {
-      try { routeLayer.setStyle({ opacity: st.routeOpacity ?? 1, fillOpacity: 0.2 }); } catch {}
-    }
-    if (wxLayer && typeof wxLayer.setStyle === 'function') {
-      try { wxLayer.setStyle({ opacity: st.wxOpacity ?? 1, fillOpacity: 1 }); } catch {}
-    }
     if (st.seamarksOpacity != null) seamarks?.setOpacity?.(st.seamarksOpacity);
     if (st.vfBaseOpacity != null) vfBaseLayer?.setOpacity?.(st.vfBaseOpacity);
     const savedMap = new Map(st.markers);
@@ -110,7 +96,7 @@ async function showVoyage(s) {
   let seg = [];
   const flushSolid = () => {
     if (seg.length > 1) {
-      L.polyline(seg, { color: '#e8590c', weight: 4.5, opacity: 1, interactive: false }).addTo(trackLayer);
+      L.polyline(seg, { color: '#e8590c', weight: 4.5, opacity: 1, className: 'voyage-focus-line', interactive: false }).addTo(trackLayer);
       boundsPts.push(...seg);
     }
   };
@@ -119,7 +105,7 @@ async function showVoyage(s) {
     if (p.gap && seg.length) {
       flushSolid();
       const prev = seg.at(-1);
-      L.polyline([prev, p], { color: '#e8590c', weight: 3, opacity: 0.7, dashArray: '4 6', interactive: false }).addTo(trackLayer);
+      L.polyline([prev, p], { color: '#e8590c', weight: 3, opacity: 0.75, dashArray: '4 6', className: 'voyage-focus-line', interactive: false }).addTo(trackLayer);
       seg = [p];
     } else {
       seg.push(p);
@@ -129,7 +115,7 @@ async function showVoyage(s) {
 
   // Gideceği yol: sade kesikli mavi çizgi
   if (planned.length > 1) {
-    L.polyline(planned, { color: '#1769e0', weight: 4.5, opacity: 1, dashArray: '8 6', interactive: false }).addTo(trackLayer);
+    L.polyline(planned, { color: '#1769e0', weight: 4.5, opacity: 1, dashArray: '8 6', className: 'voyage-focus-line', interactive: false }).addTo(trackLayer);
     boundsPts.push(...planned);
   }
 
@@ -139,7 +125,7 @@ async function showVoyage(s) {
     const baseLon = refList.length ? refList.at(-1).lon : anchor;
     const at = { lat: p.lat, lon: baseLon + shortLon(p.lon - baseLon) };
     boundsPts.push(at);
-    L.circleMarker(at, { radius: 6.5, color: '#fff', weight: 2.5, fillColor: color, fillOpacity: 1 })
+    L.circleMarker(at, { radius: 6.5, color: '#fff', weight: 2.5, fillColor: color, fillOpacity: 1, className: 'voyage-focus-line' })
       .bindTooltip(`${label}: ${esc(p.name)}`, { direction: 'top', offset: [0, -4] })
       .addTo(trackLayer);
   };
