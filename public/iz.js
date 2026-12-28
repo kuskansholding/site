@@ -1,5 +1,30 @@
-// Gemiye tiklayinca: gectigi yol (duz turuncu), varisa tahmini yol (kesik mavi), kalkis ve varis limani.
+// Gemiye tiklayinca: gectigi yol (sade duz turuncu), varisa tahmini yol (sade kesik mavi), kalkis ve varis limani.
 let voyageRun = 0;
+
+function sanitizeTrack(list, anchor) {
+  let prevLon = anchor;
+  const out = [];
+  for (const p of list) {
+    if (p == null || !Number.isFinite(p.lat) || !Number.isFinite(p.lon)) continue;
+    if (Math.abs(p.lat) > 90) continue;
+    const lon = prevLon + shortLon(p.lon - prevLon);
+    if (out.length) {
+      const last = out.at(-1);
+      const d = legInfo(last, { lat: p.lat, lon }).dist;
+      // Ardindan gelen cok yakin/ayni noktalari ayikla (cizgi yogunlugunu azaltir)
+      if (d < 0.05 && !p.gap) continue;
+      // Zaman damgasi varsa bariz hatali ziplamalari (10 dk icinde > 150 mil) suz
+      if (last.t && p.t) {
+        const dtHrs = (Date.parse(p.t) - Date.parse(last.t)) / HOUR;
+        if (dtHrs > 0 && dtHrs < 0.25 && d > 150) continue;
+      }
+    }
+    out.push({ ...p, lon });
+    prevLon = lon;
+  }
+  return out;
+}
+
 async function showVoyage(s) {
   const mine = ++voyageRun;
   trackLayer.clearLayers();
@@ -14,43 +39,61 @@ async function showVoyage(s) {
   try { v = await (await fetch('/api/voyage?' + q)).json(); } catch { v = { error: 'Sunucuya ulaşılamıyor.' }; }
   if (mine !== voyageRun || selected?.mmsi !== s.mmsi || tab !== 'ship') return;
 
-  // boylamlari geminin haritadaki yerine gore surekli tut (180 derece ve kaydirilmis harita)
   const anchor = s.lon - shift;
-  const chain = (list) => { let prev = anchor; return list.map((p) => { prev += shortLon(p.lon - prev); return { ...p, lon: prev }; }); };
-  // sunucu izi yoksa sayfa acikken biriktirdigimiz konumlar
   const recorded = v.track?.length > 1 ? v.track : (tracks.get(s.mmsi) || []).map(([lat, lon]) => ({ lat, lon }));
-  const past = chain([...recorded, { lat: s.lat, lon: s.lon }].reverse()).reverse();
-  const planned = v.route ? chain(v.route.pts) : [];
-  const all = [...past, ...planned];
+  const past = sanitizeTrack([...recorded, { lat: s.lat, lon: s.lon }], anchor);
 
-  // sinyal kesilen yerler ince noktali cizgi
+  const planned = [];
+  if (v.route?.pts?.length) {
+    let prevLon = past.length ? past.at(-1).lon : anchor;
+    for (const p of v.route.pts) {
+      if (!Number.isFinite(p.lat) || !Number.isFinite(p.lon)) continue;
+      prevLon += shortLon(p.lon - prevLon);
+      planned.push({ lat: p.lat, lon: prevLon });
+    }
+  }
+
+  const boundsPts = [];
+
+  // Geldiği yol: sade düz turuncu çizgi (sinyal boşlukları ince kesikli)
   let seg = [];
-  const solid = () => {
-    if (seg.length < 2) return;
-    L.polyline(seg, { color: '#fff', weight: 6, opacity: 0.8, interactive: false }).addTo(trackLayer);
-    L.polyline(seg, { color: '#e8590c', weight: 3, interactive: false }).addTo(trackLayer);
+  const flushSolid = () => {
+    if (seg.length > 1) {
+      L.polyline(seg, { color: '#e8590c', weight: 2.5, opacity: 0.9, interactive: false }).addTo(trackLayer);
+      boundsPts.push(...seg);
+    }
   };
-  past.forEach((p, i) => {
-    if (p.gap && i) { solid(); L.polyline([past[i - 1], p], { color: '#e8590c', weight: 2, opacity: 0.6, dashArray: '2 7', interactive: false }).addTo(trackLayer); seg = []; }
-    seg.push(p);
-  });
-  solid();
-  past.forEach((p, i) => {
-    if (!p.t || i % Math.ceil(past.length / 80)) return;
-    L.circleMarker(p, { radius: 4, color: '#e8590c', weight: 2, fillColor: '#fff', fillOpacity: 1 })
-      .bindTooltip(`${when(Date.parse(p.t))}${p.sog != null ? ` · ${p.sog} kn` : ''}`).addTo(trackLayer);
-  });
-  if (planned.length) L.polyline(planned, { color: '#1769e0', weight: 3, dashArray: '9 7', interactive: false }).addTo(trackLayer);
+  for (let i = 0; i < past.length; i++) {
+    const p = past[i];
+    if (p.gap && seg.length) {
+      flushSolid();
+      const prev = seg.at(-1);
+      L.polyline([prev, p], { color: '#e8590c', weight: 2, opacity: 0.45, dashArray: '4 6', interactive: false }).addTo(trackLayer);
+      seg = [p];
+    } else {
+      seg.push(p);
+    }
+  }
+  flushSolid();
 
-  const port = (p, list, label, color) => {
-    const at = chain([p])[0];
-    at.lon = list.length ? list.at(-1).lon + shortLon(p.lon - list.at(-1).lon) : at.lon;
-    all.push(at);
-    L.circleMarker(at, { radius: 8, color: '#fff', weight: 3, fillColor: color, fillOpacity: 1 })
-      .bindTooltip(`${label}: ${esc(p.name)}`, { permanent: true, direction: 'top', className: 'leg', offset: [0, -6] }).addTo(trackLayer);
+  // Gideceği yol: sade kesikli mavi çizgi
+  if (planned.length > 1) {
+    L.polyline(planned, { color: '#1769e0', weight: 2.5, opacity: 0.85, dashArray: '6 6', interactive: false }).addTo(trackLayer);
+    boundsPts.push(...planned);
+  }
+
+  // Kalkış ve varış noktaları (sade işaret + hover tooltip)
+  const addPortPin = (p, refList, label, color) => {
+    if (!p || !Number.isFinite(p.lat) || !Number.isFinite(p.lon)) return;
+    const baseLon = refList.length ? refList.at(-1).lon : anchor;
+    const at = { lat: p.lat, lon: baseLon + shortLon(p.lon - baseLon) };
+    boundsPts.push(at);
+    L.circleMarker(at, { radius: 5.5, color: '#fff', weight: 2, fillColor: color, fillOpacity: 1 })
+      .bindTooltip(`${label}: ${esc(p.name)}`, { direction: 'top', offset: [0, -4] })
+      .addTo(trackLayer);
   };
-  if (v.origin) port(v.origin, past.slice(0, 1), 'Kalkış', '#e8590c');
-  if (v.destination) port(v.destination, planned.length ? planned : past, 'Varış', '#1769e0');
+  if (v.origin) addPortPin(v.origin, past.slice(0, 1), 'Kalkış', '#e8590c');
+  if (v.destination) addPortPin(v.destination, planned.length ? planned : past, 'Varış', '#1769e0');
 
   const left = v.route?.nm, speed = s.sog > 1 ? s.sog : null;
   const rows = [
@@ -65,5 +108,8 @@ async function showVoyage(s) {
     (v.error ? `<p class="warn">Geçmiş iz alınamadı: ${esc(v.error)}.</p>` : past.length < 3 ? '<p class="hint">Bu gemi için kayıtlı geçmiş konum yok denecek kadar az.</p>' : '') +
     '<div class="row"><button id="fitvoyage">Tüm yolculuğu göster</button></div>' +
     '<p class="hint">Varış yeri mürettebatın AIS’e yazdığıdır. Tahmini rota geminin gerçek planı değil, en kısa deniz yoludur.</p>';
-  $('fitvoyage').onclick = () => map.fitBounds(L.latLngBounds(all), { paddingTopLeft: [innerWidth > 700 ? 410 : 20, 60], paddingBottomRight: [60, 60] });
+  $('fitvoyage').onclick = () => {
+    if (!boundsPts.length) return;
+    map.fitBounds(L.latLngBounds(boundsPts), { paddingTopLeft: [innerWidth > 700 ? 410 : 20, 60], paddingBottomRight: [60, 60] });
+  };
 }
