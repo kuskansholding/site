@@ -118,6 +118,16 @@ function setView(s, w, n, e) {
   subTimer = setTimeout(() => { lastSub = Date.now(); if (ws) subscribe(); else connect(); }, wait);
 }
 
+const normSearch = (s) => String(s || '')
+  .replace(/İ/g, 'i').replace(/I/g, 'i').replace(/ı/g, 'i')
+  .replace(/Ğ/g, 'g').replace(/ğ/g, 'g')
+  .replace(/Ü/g, 'u').replace(/ü/g, 'u')
+  .replace(/Ş/g, 's').replace(/ş/g, 's')
+  .replace(/Ö/g, 'o').replace(/ö/g, 'o')
+  .replace(/Ç/g, 'c').replace(/ç/g, 'c')
+  .normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
+  .toLowerCase().replace(/\s+/g, ' ').trim();
+
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' };
 const json = (res, code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(obj)); };
 
@@ -160,8 +170,9 @@ http.createServer((req, res) => {
       silent: lastMsg ? Math.round((now - lastMsg) / 1000) : null, ships: out.slice(-MAX_SHIPS) });
   }
   if (url.pathname === '/api/find') {
-    const q = (url.searchParams.get('q') || '').trim().toUpperCase();
-    const hit = q && [...ships.values()].filter((v) => v.t && (String(v.mmsi) === q || (v.name || '').toUpperCase().includes(q))).slice(0, 10);
+    const raw = (url.searchParams.get('q') || '').trim();
+    const q = normSearch(raw);
+    const hit = q && [...ships.values()].filter((v) => v.t && (String(v.mmsi) === raw || normSearch(v.name).includes(q))).slice(0, 10);
     return json(res, 200, { ships: (hit || []).map((v) => ({ ...v, age: Math.round((Date.now() - v.t) / 1000) })) });
   }
   if (!PUBLIC && url.pathname === '/api/key' && req.method === 'POST') {
