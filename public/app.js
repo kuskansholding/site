@@ -52,8 +52,8 @@ const MID_FLAGS = {
   538: 'Marshall Adaları', 563: 'Singapur', 564: 'Singapur', 565: 'Singapur', 566: 'Singapur',
   636: 'Liberya', 637: 'Liberya',
 };
-const hidden = new Set(), markers = new Map(), tracks = new Map(), photoCache = new Map();
-let ships = [], selected = null, photoRun = 0;
+const hidden = new Set(), markers = new Map(), tracks = new Map(), photoCache = new Map(), iconCache = new Map();
+let ships = [], selected = null, photoRun = 0, shipsAbort = null, drawRaf = null;
 
 const flagOf = (s) => {
   const m = String(s?.mmsi ?? '').replace(/\D/g, '');
@@ -138,20 +138,33 @@ async function fetchShipPhoto(s) {
 const shipIcon = (s) => {
   const z = map?.getZoom?.() ?? 10;
   const size = z < 8 ? 12 : z < 11 ? 16 : 22;
-  const half = size / 2;
-  const rot = Number(s.hdg ?? s.cog ?? 0);
+  const rot = Math.round((Number(s.hdg ?? s.cog ?? 0)) / 5) * 5;
   const fill = typeOf(s.type)[2];
-  return L.divIcon({
-    className: 'ship',
-    iconSize: [size, size],
-    iconAnchor: [half, half],
-    html:
-      `<svg width="${size}" height="${size}" viewBox="-10 -10 20 20" style="transform:rotate(${rot}deg);display:block">` +
-      `<path d="M0-9 5 8 0 5-5 8Z" fill="${fill}" stroke="#fff" stroke-width="1.4"/></svg>`,
-  });
+  const key = `${fill}|${size}|${rot}`;
+  let ic = iconCache.get(key);
+  if (!ic) {
+    const half = size / 2;
+    ic = L.divIcon({
+      className: 'ship',
+      iconSize: [size, size],
+      iconAnchor: [half, half],
+      html:
+        `<svg width="${size}" height="${size}" viewBox="-10 -10 20 20" style="transform:rotate(${rot}deg);display:block">` +
+        `<path d="M0-9 5 8 0 5-5 8Z" fill="${fill}" stroke="#fff" stroke-width="1.4"/></svg>`,
+    });
+    if (iconCache.size > 800) iconCache.clear();
+    iconCache.set(key, ic);
+  }
+  return ic;
 };
 let shift = 0;
-function drawShips() {
+
+function shipTooltipText(s) {
+  const dst = destOf(s);
+  return `${esc(s.name || s.mmsi)} · ${esc(s.sog ?? '?')} kn${dst ? ` → ${esc(dst)}` : ''}`;
+}
+
+function drawShipsNow() {
   if (!shipLayer || !map) return;
   const z = map.getZoom();
   const seen = new Set();
@@ -180,23 +193,46 @@ function drawShips() {
     }
 
     seen.add(s.mmsi);
-    let m = markers.get(s.mmsi);
+    const ic = shipIcon(s);
     const zOffset = selected?.mmsi === s.mmsi ? 900 : Math.min(400, Math.round((s.sog || 0) * 10));
+    let m = markers.get(s.mmsi);
     if (!m) {
-      m = L.marker(ll, { icon: shipIcon(s), zIndexOffset: zOffset })
-        .bindTooltip('', { direction: 'top', offset: [0, -8] })
+      m = L.marker(ll, { icon: ic, zIndexOffset: zOffset })
+        .on('mouseover', () => {
+          if (!m._bound) {
+            m.bindTooltip(shipTooltipText(m.ship), { direction: 'top', offset: [0, -8] });
+            m._bound = true;
+          } else {
+            m.setTooltipContent(shipTooltipText(m.ship));
+          }
+          m.openTooltip();
+        })
+        .on('mouseout', () => { if (m._bound) m.closeTooltip(); })
         .on('click', () => select(m.ship))
         .addTo(shipLayer);
+      m._iconKey = ic.options.html;
       markers.set(s.mmsi, m);
     } else {
-      m.setLatLng(ll).setIcon(shipIcon(s)).setZIndexOffset(zOffset);
+      m.setLatLng(ll).setZIndexOffset(zOffset);
+      if (m._iconKey !== ic.options.html) {
+        m.setIcon(ic);
+        m._iconKey = ic.options.html;
+      }
+      if (m._bound && m.isTooltipOpen?.()) m.setTooltipContent(shipTooltipText(s));
     }
     m.ship = s;
-    const dst = destOf(s);
-    m.setTooltipContent(`${esc(s.name || s.mmsi)} · ${esc(s.sog ?? '?')} kn${dst ? ` → ${esc(dst)}` : ''}`);
   }
   for (const [id, m] of markers) if (!seen.has(id)) { shipLayer.removeLayer(m); markers.delete(id); }
 }
+
+function drawShips() {
+  if (drawRaf) return;
+  drawRaf = requestAnimationFrame(() => {
+    drawRaf = null;
+    drawShipsNow();
+  });
+}
+
 function select(s) {
   selected = s;
   const runId = ++photoRun;
@@ -240,10 +276,13 @@ function viewBox() {
 }
 async function loadShips() {
   if (!map) return;
+  if (map.getZoom() < 6) { $('status').textContent = 'Gemiler için yakınlaş (ücretsiz AIS dünyayı tek seferde vermiyor)'; ships = []; drawShips(); return; }
+  shipsAbort?.abort();
+  shipsAbort = new AbortController();
   try {
-    if (map.getZoom() < 6) { $('status').textContent = 'Gemiler için yakınlaş (ücretsiz AIS dünyayı tek seferde vermiyor)'; ships = []; drawShips(); return; }
     const q = viewBox();
-    const d = await (await fetch(`/api/ships?s=${q.s}&w=${q.w}&n=${q.n}&e=${q.e}`)).json();
+    const res = await fetch(`/api/ships?s=${q.s}&w=${q.w}&n=${q.n}&e=${q.e}`, { signal: shipsAbort.signal });
+    const d = await res.json();
     ships = d.ships || [];
     $('keybtn').hidden = !!d.public;
     for (const s of ships) {
@@ -255,7 +294,10 @@ async function loadShips() {
       : d.error && !ships.length ? 'AIS hatası: ' + d.error : !d.connected ? 'AIS bağlanıyor…'
       : ships.length ? `${ships.length} gemi (ekranın ortasındaki bölge)` : 'Bu bölgede henüz AIS verisi yok';
     drawShips();
-  } catch { $('status').textContent = 'Sunucuya ulaşılamıyor'; }
+  } catch (e) {
+    if (e?.name === 'AbortError') return;
+    $('status').textContent = 'Sunucuya ulaşılamıyor';
+  }
 }
 
 /* ---------- Arama ---------- */
@@ -545,7 +587,7 @@ function drawRoute() {
       .addTo(routeLayer);
     if (!i) return;
     const L1 = legInfo(pts[i - 1], p), mid = along(pts[i - 1], p, 0.5);
-    L.marker(mid, { draggable: true, icon: midIcon() })
+    L.marker(mid, { draggable: true, icon: midIcon })
       .bindTooltip(`${L1.dist.toFixed(1)} mil · ${String(Math.round(L1.brg)).padStart(3, '0')}°`, { permanent: pts.length < 25, direction: 'top', className: 'leg' })
       .on('dragend', (e) => { const ll = e.target.getLatLng(); pts.splice(i, 0, { lat: ll.lat, lon: ll.lng }); drawRoute(); })
       .addTo(routeLayer);
@@ -761,6 +803,6 @@ windyInit({
     } catch (err) { pop.setContent(esc(err.message)); }
   });
 
-  setInterval(loadShips, 4000);
+  setInterval(loadShips, 6000);
   loadShips();
 });
