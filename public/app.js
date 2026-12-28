@@ -134,22 +134,62 @@ async function fetchShipPhoto(s) {
   return null;
 }
 
-const shipIcon = (s) => L.divIcon({ className: 'ship', iconSize: [20, 20], html:
-  `<svg width="20" height="20" viewBox="-10 -10 20 20" style="transform:rotate(${Number(s.hdg ?? s.cog ?? 0)}deg)">` +
-  `<path d="M0-9 5 8 0 5-5 8Z" fill="${typeOf(s.type)[2]}" stroke="#fff"/></svg>` });
+const shipIcon = (s) => {
+  const z = map?.getZoom?.() ?? 10;
+  const size = z < 8 ? 12 : z < 11 ? 16 : 22;
+  const half = size / 2;
+  const rot = Number(s.hdg ?? s.cog ?? 0);
+  const fill = typeOf(s.type)[2];
+  return L.divIcon({
+    className: 'ship',
+    iconSize: [size, size],
+    iconAnchor: [half, half],
+    html:
+      `<svg width="${size}" height="${size}" viewBox="-10 -10 20 20" style="transform:rotate(${rot}deg);display:block">` +
+      `<path d="M0-9 5 8 0 5-5 8Z" fill="${fill}" stroke="#fff" stroke-width="1.4"/></svg>`,
+  });
+};
 let shift = 0;
 function drawShips() {
-  if (!shipLayer) return;
+  if (!shipLayer || !map) return;
+  const z = map.getZoom();
   const seen = new Set();
-  for (const s of ships) {
+  const cellPx = z < 9 ? 14 : z < 11 ? 9 : 0;
+  const usedCells = new Set();
+
+  const ordered = [...ships].sort((a, b) => {
+    if (selected?.mmsi === a.mmsi) return 1;
+    if (selected?.mmsi === b.mmsi) return -1;
+    return (b.sog ?? 0) - (a.sog ?? 0);
+  });
+
+  for (const s of ordered) {
     if (hidden.has(typeOf(s.type)[0])) continue;
+    const ll = [s.lat, s.lon - shift];
+
+    if (cellPx > 0 && selected?.mmsi !== s.mmsi) {
+      const pt = map.latLngToLayerPoint(ll);
+      const cellKey = `${Math.round(pt.x / cellPx)}:${Math.round(pt.y / cellPx)}`;
+      if (usedCells.has(cellKey)) {
+        const old = markers.get(s.mmsi);
+        if (old) { shipLayer.removeLayer(old); markers.delete(s.mmsi); }
+        continue;
+      }
+      usedCells.add(cellKey);
+    }
+
     seen.add(s.mmsi);
     let m = markers.get(s.mmsi);
-    const ll = [s.lat, s.lon - shift];
+    const zOffset = selected?.mmsi === s.mmsi ? 900 : Math.min(400, Math.round((s.sog || 0) * 10));
     if (!m) {
-      m = L.marker(ll, { icon: shipIcon(s) }).bindTooltip('').on('click', () => select(m.ship)).addTo(shipLayer);
+      m = L.marker(ll, { icon: shipIcon(s), zIndexOffset: zOffset })
+        .bindTooltip('', { direction: 'top', offset: [0, -8] })
+        .on('click', () => select(m.ship))
+        .addTo(shipLayer);
       markers.set(s.mmsi, m);
-    } else m.setLatLng(ll).setIcon(shipIcon(s));
+    } else {
+      m.setLatLng(ll).setIcon(shipIcon(s)).setZIndexOffset(zOffset);
+    }
     m.ship = s;
     const dst = destOf(s);
     m.setTooltipContent(`${esc(s.name || s.mmsi)} · ${esc(s.sog ?? '?')} kn${dst ? ` → ${esc(dst)}` : ''}`);
@@ -265,9 +305,11 @@ function waveColorRgba(h) {
 
 function ensureVfLayers() {
   if (!map || typeof L === 'undefined') return;
+  if (map.options) map.options.maxZoom = 19;
   if (!vfBaseLayer) {
     vfBaseLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
       maxZoom: 19,
+      maxNativeZoom: 19,
       opacity: 1,
       zIndex: 250,
       attribution: '&copy; OpenStreetMap',
@@ -275,7 +317,8 @@ function ensureVfLayers() {
   }
   if (!vfSeamarkLayer) {
     vfSeamarkLayer = seamarks || L.tileLayer('https://tiles.openseamap.org/seamark/{z}/{x}/{y}.png', {
-      maxZoom: 18,
+      maxZoom: 19,
+      maxNativeZoom: 18,
       opacity: 0.9,
       zIndex: 260,
       attribution: '&copy; OpenSeaMap',
@@ -680,7 +723,7 @@ windyInit({
   map = windyAPI.map;
   windyStore = windyAPI.store;
   L.control.scale({ imperial: false, nautical: true, maxWidth: 160 }).addTo(map);
-  seamarks = L.tileLayer('https://tiles.openseamap.org/seamark/{z}/{x}/{y}.png', { maxZoom: 18, attribution: '© OpenSeaMap' });
+  seamarks = L.tileLayer('https://tiles.openseamap.org/seamark/{z}/{x}/{y}.png', { maxZoom: 19, maxNativeZoom: 18, attribution: '© OpenSeaMap' });
   tss = createTssLayer(map, (t) => { if (t) flash(t); });
   shipLayer = L.layerGroup().addTo(map);
   routeLayer = L.layerGroup().addTo(map);
@@ -689,6 +732,7 @@ windyInit({
 
   applyModeLayer(mode);
 
+  map.on('zoomend', drawShips);
   map.on('moveend', () => {
     loadShips();
     if (mode === 'wave') {
