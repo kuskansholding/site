@@ -60,14 +60,44 @@ const flagOf = (s) => {
   return mid && MID_FLAGS[mid] ? MID_FLAGS[mid] : null;
 };
 const destOf = (s) => {
-  const raw = s?.dest ?? s?.destination ?? s?.dest_name ?? '';
-  const clean = String(raw).replace(/@+/g, '').trim();
+  const raw =
+    s?.dest ??
+    s?.destination ??
+    s?.dest_name ??
+    s?.to ??
+    s?.next_port ??
+    s?.port_to ??
+    s?.arrival_port ??
+    s?.static?.destination ??
+    s?.static?.dest ??
+    s?.voyage?.destination ??
+    '';
+  const clean = String(raw).replace(/@+/g, '').replace(/\s+/g, ' ').trim();
   return clean || null;
 };
 const etaOf = (s) => {
-  const raw = s?.eta ?? s?.eta_utc ?? '';
+  const raw =
+    s?.eta ??
+    s?.eta_utc ??
+    s?.eta_iso ??
+    s?.arrival_time ??
+    s?.static?.eta ??
+    s?.voyage?.eta ??
+    '';
+  if (!raw) return null;
+  if (typeof raw === 'object') {
+    const mo = Number(raw.Month ?? raw.month);
+    const da = Number(raw.Day ?? raw.day);
+    const hr = Number(raw.Hour ?? raw.hour ?? 24);
+    const mi = Number(raw.Minute ?? raw.minute ?? 60);
+    if (!mo || !da || mo > 12 || da > 31) return null;
+    const p = (n) => String(n).padStart(2, '0');
+    const timePart = hr < 24 && mi < 60 ? ` ${p(hr)}:${p(mi)} UTC` : '';
+    return `${p(da)}.${p(mo)}${timePart}`;
+  }
   const clean = String(raw).trim();
-  return clean || null;
+  if (!clean || clean === '00-00 24:60' || clean === '00:00') return null;
+  return clean;
 };
 const shipLookupId = (s) => encodeURIComponent(String(s?.imo || s?.mmsi || ''));
 
