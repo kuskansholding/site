@@ -1,6 +1,7 @@
 // RotaDalga - yerel sunucu. Bagimlilik yok, Node 22+ yeterli.
 const http = require('http'), fs = require('fs'), path = require('path');
 const motor = require('./rota-motoru');
+const { voyage } = require('./yolculuk');
 const PORT = +process.env.PORT || 3000;
 const AIS_URL = process.env.AIS_URL || 'wss://ais.openwaters.io/v0/stream';
 const KEY_FILE = path.join(__dirname, 'anahtar.txt');
@@ -136,6 +137,14 @@ http.createServer((req, res) => {
     const closed = url.searchParams.has('kapali') ? url.searchParams.get('kapali').split(',') : undefined;
     return json(res, 200, motor.route(stops, closed, url.searchParams.get('eca') || 'izin'));
   }
+  if (url.pathname === '/api/voyage') {
+    const q = url.searchParams, mmsi = q.get('mmsi') || '', here = { lat: +q.get('lat'), lon: +q.get('lon') };
+    if (!/^\d{9}$/.test(mmsi) || !(Math.abs(here.lat) <= 90 && Math.abs(here.lon) <= 180)) return json(res, 400, { error: 'gemi' });
+    voyage(REST_URL, apiKey, mmsi, here, (q.get('dest') || '').slice(0, 40))
+      .then((v) => json(res, 200, v))
+      .catch((e) => { console.error('yolculuk:', e.message); json(res, 500, { error: 'Yolculuk bilgisi alınamadı.' }); });
+    return;
+  }
   if (url.pathname === '/api/ships') {
     const q = ['s', 'w', 'n', 'e'].map((k) => parseFloat(url.searchParams.get(k)));
     if (q.some(Number.isNaN)) return json(res, 400, { error: 'bbox' });
@@ -170,7 +179,7 @@ http.createServer((req, res) => {
     });
     return;
   }
-  const files = { '/': 'index.html', '/app.js': 'app.js', '/geo.js': 'geo.js', '/weather.js': 'weather.js', '/tss.js': 'tss.js', '/rota.js': 'rota.js', '/style.css': 'style.css' };
+  const files = { '/': 'index.html', '/app.js': 'app.js', '/geo.js': 'geo.js', '/weather.js': 'weather.js', '/tss.js': 'tss.js', '/rota.js': 'rota.js', '/iz.js': 'iz.js', '/style.css': 'style.css' };
   const f = files[url.pathname];
   if (!f) { res.writeHead(404); return res.end('yok'); }
   res.writeHead(200, { 'Content-Type': TYPES[path.extname(f)] });

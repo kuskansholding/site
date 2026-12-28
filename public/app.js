@@ -27,6 +27,7 @@ function openPanel(name) {
   document.querySelectorAll('#panel section').forEach((x) => (x.hidden = x.id !== 'p-' + name));
   document.querySelectorAll('header [data-panel]').forEach((b) => b.classList.toggle('on', b.dataset.panel === name));
   setDrawing(name === 'route' && routeMode === 'manual');
+  if (name !== 'ship') trackLayer?.clearLayers();
 }
 document.querySelectorAll('header [data-panel]').forEach((b) => (b.onclick = () => openPanel(tab === b.dataset.panel ? null : b.dataset.panel)));
 $('close').onclick = () => { openPanel(null); trackLayer?.clearLayers(); };
@@ -204,7 +205,7 @@ function select(s) {
   $('p-ship').innerHTML =
     `<div id="ship-photo-wrap" style="margin-bottom:8px;display:none"><img id="ship-photo" alt="${esc(s.name || 'Gemi')}" style="width:100%;max-height:170px;object-fit:cover;border-radius:8px;display:block"></div>` +
     `<h2><span style="color:${typeOf(s.type)[2]}">▲</span> ${esc(s.name || 'İsimsiz gemi')}</h2><dl>` +
-    row('Varış yeri', destOf(s)) + row('ETA', etaOf(s)) + row('Bayrak', flagOf(s)) +
+    row('Bayrak', flagOf(s)) +
     row('Tür', typeOf(s.type)[1]) + row('MMSI', s.mmsi) + row('IMO', s.imo) + row('Çağrı işareti', s.call) +
     row('Durum', NAV[s.nav]) + row('Hız (kn)', s.sog) + row('Rota (°)', s.cog) + row('Pruva (°)', s.hdg) +
     row('Boy × en (m)', s.length ? `${s.length} × ${s.beam ?? '?'}` : null) + row('Su çekimi (m)', s.draught) +
@@ -213,10 +214,8 @@ function select(s) {
     (lookup ? `<div class="row" style="margin-top:6px"><a href="https://www.vesselfinder.com/vessels/details/${lookup}" target="_blank" rel="noopener">VesselFinder'da Gör</a><a href="https://www.marinetraffic.com/en/ais/details/ships/mmsi:${encodeURIComponent(String(s.mmsi))}" target="_blank" rel="noopener">MarineTraffic</a></div>` : '');
   $('here').onclick = () => startFrom(s);
   $('shipwx').onclick = () => { openPanel('port'); port({ lat: s.lat, lon: s.lon }); };
-  trackLayer.clearLayers();
-  const t = tracks.get(s.mmsi);
-  if (t && t.length > 1) L.polyline(t.map((p) => [p[0], p[1] - shift]), { color: typeOf(s.type)[2], weight: 2 }).addTo(trackLayer);
   openPanel('ship');
+  showVoyage(s);
 
   fetchShipPhoto(s).then((url) => {
     if (runId !== photoRun || selected?.mmsi !== s.mmsi || !url) return;

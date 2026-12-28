@@ -177,4 +177,35 @@ function ports(q) {
     .sort((a, b) => a[0] - b[0] || (b[1].code.startsWith('TR') - a[1].code.startsWith('TR')) || a[1].name.localeCompare(b[1].name))
     .slice(0, 8).map(([, { key, ...p }]) => p);
 }
-module.exports = { route, ports, gateList, defaultClosed, dist };
+/* ---------- AIS varis yeri metni ("TRIST", "TR IZM", "IZMIR", "GRPIR>TRMER") ---------- */
+const BY_CODE = new Map(PORTS.map((p) => [p.code, p]));
+const clean = ({ key, ...p }) => p;
+function matchPort(text, here) {
+  const t = text.toUpperCase().replace(/İ/g, 'I').replace(/[^A-Z0-9 ]/g, ' ').replace(/\b(PORT|ANCH|ANCHORAGE|ROADS|OPL|OFF)\b/g, ' ').replace(/\s+/g, ' ').trim();
+  if (t.length < 3) return null;
+  const code = t.match(/^([A-Z]{2}) ?([A-Z0-9]{3})$/);
+  if (code && BY_CODE.has(code[1] + code[2])) return clean(BY_CODE.get(code[1] + code[2]));
+  // "TR IZMIR" gibi ulke onekli yazimlar
+  const prefixed = t.match(/^([A-Z]{2}) (.{3,})$/);
+  const name = plain(prefixed ? prefixed[2] : t), country = prefixed?.[1];
+  let list = PORTS.filter((p) => p.key === name);
+  if (!list.length && name.length >= 5) list = PORTS.filter((p) => p.key.startsWith(name));
+  if (country && list.some((p) => p.code.startsWith(country))) list = list.filter((p) => p.code.startsWith(country));
+  if (!list.length) return null;
+  const d = (p) => (here ? dist([here.lon, here.lat], [p.lon, p.lat]) : 0); // ayni adli limanlarda yakin olan
+  return clean(list.sort((a, b) => d(a) - d(b))[0]);
+}
+function parseDestination(text, here) {
+  const parts = String(text || '').split(/\s*(?:<>|->|=>|>+| - |\/| TO )\s*/i).map((x) => x.trim()).filter(Boolean);
+  if (!parts.length) return { from: null, to: null };
+  return { from: parts.length > 1 ? matchPort(parts[0], here) : null, to: matchPort(parts.at(-1), here) };
+}
+function nearestPort(p, maxNm) {
+  let best = null, bd = maxNm;
+  for (const port of PORTS) {
+    const d = dist([p.lon, p.lat], [port.lon, port.lat]);
+    if (d <= bd) { bd = d; best = port; }
+  }
+  return best && clean(best);
+}
+module.exports = { route, ports, gateList, defaultClosed, dist, parseDestination, nearestPort };
