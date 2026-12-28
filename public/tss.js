@@ -12,14 +12,14 @@ function createTssLayer(map, onNote) {
   ];
 
   const TYPE_META = {
-    separation_zone:      { label: 'Ayırım bölgesi',   color: '#c2338a', weight: 1.4, opacity: 0.85, fillOpacity: 0.34, dashArray: null },
-    separation_lane:      { label: 'Trafik şeridi',    color: '#d946a6', weight: 1.6, opacity: 0.72, fillOpacity: 0.10, dashArray: null },
-    separation_line:      { label: 'Ayırım hattı',     color: '#a21caf', weight: 4.0, opacity: 0.88, fillOpacity: 0.0,  dashArray: null },
-    separation_boundary:  { label: 'Şerit sınırı',     color: '#c2338a', weight: 1.6, opacity: 0.75, fillOpacity: 0.0,  dashArray: '6 5' },
-    separation_crossing:  { label: 'Kesişim alanı',    color: '#e879f9', weight: 1.6, opacity: 0.80, fillOpacity: 0.16, dashArray: '4 4' },
-    separation_roundabout:{ label: 'Döner kavşak',     color: '#c026d3', weight: 2.0, opacity: 0.85, fillOpacity: 0.18, dashArray: null },
-    inshore_traffic_zone: { label: 'Kıyı şeridi (ITZ)',  color: '#9d174d', weight: 1.4, opacity: 0.65, fillOpacity: 0.06, dashArray: '6 6' },
-    precautionary_area:   { label: 'Dikkat bölgesi',   color: '#db2777', weight: 1.8, opacity: 0.80, fillOpacity: 0.12, dashArray: '8 5' },
+    separation_zone:      { label: 'Ayırım bölgesi',   color: '#c2338a', weight: 1.3, opacity: 0.42, fillOpacity: 0.14, dashArray: null },
+    separation_lane:      { label: 'Trafik şeridi',    color: '#d946a6', weight: 1.5, opacity: 0.36, fillOpacity: 0.05, dashArray: null },
+    separation_line:      { label: 'Ayırım hattı',     color: '#a21caf', weight: 3.4, opacity: 0.45, fillOpacity: 0.0,  dashArray: null },
+    separation_boundary:  { label: 'Şerit sınırı',     color: '#c2338a', weight: 1.4, opacity: 0.38, fillOpacity: 0.0,  dashArray: '6 5' },
+    separation_crossing:  { label: 'Kesişim alanı',    color: '#e879f9', weight: 1.4, opacity: 0.40, fillOpacity: 0.07, dashArray: '4 4' },
+    separation_roundabout:{ label: 'Döner kavşak',     color: '#c026d3', weight: 1.8, opacity: 0.42, fillOpacity: 0.08, dashArray: null },
+    inshore_traffic_zone: { label: 'Kıyı şeridi (ITZ)',  color: '#9d174d', weight: 1.2, opacity: 0.30, fillOpacity: 0.03, dashArray: '6 6' },
+    precautionary_area:   { label: 'Dikkat bölgesi',   color: '#db2777', weight: 1.6, opacity: 0.38, fillOpacity: 0.05, dashArray: '8 5' },
   };
 
   const done = new Set();
@@ -165,7 +165,7 @@ function createTssLayer(map, onNote) {
           icon: L.divIcon({
             className: 'tssarrow',
             iconSize: [18, 18],
-            html: `<div style="color:${color};font-size:13px;line-height:18px;text-align:center;font-weight:700;text-shadow:0 0 3px #fff;transform:rotate(${brg}deg)">▲</div>`,
+            html: `<div style="color:${color};opacity:.45;font-size:13px;line-height:18px;text-align:center;font-weight:700;text-shadow:0 0 2px rgba(255,255,255,.55);transform:rotate(${brg}deg)">▲</div>`,
           }),
         }).addTo(arrowLayer);
         placed++;
@@ -230,7 +230,7 @@ function createTssLayer(map, onNote) {
       'pointer-events:auto',
     ].join(';');
     el.innerHTML =
-      `<span style="display:inline-block;width:9px;height:9px;border-radius:2px;background:#d946a6"></span>` +
+      `<span style="display:inline-block;width:9px;height:9px;border-radius:2px;background:rgba(217,70,166,.55)"></span>` +
       `<b>TSS</b>` +
       `<span class="tss-st" style="opacity:.85">Hazır</span>` +
       `<button type="button" class="tss-arr-btn" style="margin-left:2px;padding:2px 6px;border:1px solid rgba(255,255,255,.25);border-radius:6px;background:transparent;color:#fff;font-size:10px;cursor:pointer">Oklar: Açık</button>`;
