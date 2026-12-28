@@ -4,6 +4,7 @@ const SCALES = {
   wave: { unit: 'metre', stops: [[0, [96, 150, 196]], [0.5, [50, 160, 184]], [1, [56, 164, 128]], [1.5, [142, 176, 66]], [2, [222, 176, 40]], [3, [224, 108, 44]], [4, [198, 46, 72]], [6, [140, 40, 130]], [9, [80, 30, 100]]] },
 };
 SCALES.gust = SCALES.wind;
+
 function colorOf(mode, v) {
   const st = SCALES[mode].stops;
   let i = 1;
@@ -11,36 +12,131 @@ function colorOf(mode, v) {
   const [a, ca] = st[i - 1], [b, cb] = st[i], f = Math.max(0, Math.min(1, (v - a) / (b - a)));
   return ca.map((c, k) => c + (cb[k] - c) * f);
 }
+
+const WX_TTL_MS = 2 * 60 * 60 * 1000; // 2 saat
+const WX_BACKOFF_MS = 6 * 60 * 1000; // 429 sonrasi 6 dk bekleme
+const WX_STORAGE_PREFIX = 'rotadalga_wx_v1_';
 const cache = new Map();
-async function fetchHours(kind, points) {
-  const lat = points.map((p) => p.lat.toFixed(3)).join(','), lon = points.map((p) => (((p.lon + 540) % 360) - 180).toFixed(3)).join(',');
-  const url = kind === 'sea'
+const inflight = new Map();
+const backoffUntil = { sea: 0, air: 0 };
+
+function snapCoord(v, step = 0.5) {
+  return (Math.round(v / step) * step).toFixed(2);
+}
+
+function readWxStorage(key) {
+  try {
+    const raw = localStorage.getItem(WX_STORAGE_PREFIX + key);
+    if (!raw) return null;
+    const p = JSON.parse(raw);
+    if (!p || !Array.isArray(p.data)) return null;
+    return p;
+  } catch { return null; }
+}
+
+function writeWxStorage(key, data) {
+  try {
+    localStorage.setItem(WX_STORAGE_PREFIX + key, JSON.stringify({ at: Date.now(), data }));
+  } catch {
+    try {
+      Object.keys(localStorage)
+        .filter((k) => k.startsWith(WX_STORAGE_PREFIX))
+        .slice(0, 12)
+        .forEach((k) => localStorage.removeItem(k));
+      localStorage.setItem(WX_STORAGE_PREFIX + key, JSON.stringify({ at: Date.now(), data }));
+    } catch { /* sessizce gec */ }
+  }
+}
+
+async function fetchHours(kind, points, opts = {}) {
+  const step = opts.step ?? (points.length > 20 ? 1.0 : 0.5);
+  const lat = points.map((p) => snapCoord(p.lat, step)).join(',');
+  const lon = points.map((p) => snapCoord((((p.lon + 540) % 360) - 180), step)).join(',');
+  const key = `${kind}:${lat}:${lon}`;
+  const now = Date.now();
+
+  const mem = cache.get(key);
+  if (mem && now - mem.at < WX_TTL_MS) return mem.data;
+
+  const disk = !mem ? readWxStorage(key) : null;
+  const fallback = mem || disk;
+  if (disk) cache.set(key, disk);
+  if (disk && now - disk.at < WX_TTL_MS) return disk.data;
+
+  if (now < backoffUntil[kind]) {
+    if (fallback) return fallback.data;
+    const left = Math.ceil((backoffUntil[kind] - now) / 60000);
+    throw new Error(`Hava servisi istek sınırı doldu (~${left} dk bekle).`);
+  }
+
+  if (inflight.has(key)) return inflight.get(key);
+
+  const baseUrl = kind === 'sea'
     ? `https://marine-api.open-meteo.com/v1/marine?latitude=${lat}&longitude=${lon}&hourly=wave_height,wave_direction,wave_period`
     : `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&hourly=wind_speed_10m,wind_direction_10m,wind_gusts_10m&wind_speed_unit=kn`;
-  const hit = cache.get(url);
-  if (hit && Date.now() - hit.at < 1800000) return hit.data;
-  const r = await fetch(url + '&forecast_days=8&timeformat=unixtime');
-  if (!r.ok) throw new Error(r.status === 429 ? 'Hava servisi istek sınırı doldu, biraz bekle.' : 'Hava servisi hata verdi (' + r.status + ')');
-  const d = await r.json(), data = (Array.isArray(d) ? d : [d]).map((x) => x.hourly);
-  cache.set(url, { at: Date.now(), data });
-  if (cache.size > 60) cache.delete(cache.keys().next().value);
-  return data;
+
+  const task = (async () => {
+    try {
+      const r = await fetch(baseUrl + '&forecast_days=8&timeformat=unixtime', { signal: AbortSignal.timeout(15000) });
+      if (r.status === 429) {
+        backoffUntil[kind] = Date.now() + WX_BACKOFF_MS;
+        if (fallback) return fallback.data;
+        throw new Error('Hava servisi istek sınırı doldu, biraz bekle.');
+      }
+      if (!r.ok) {
+        if (fallback) return fallback.data;
+        throw new Error('Hava servisi hata verdi (' + r.status + ')');
+      }
+      const d = await r.json();
+      const data = (Array.isArray(d) ? d : [d]).map((x) => x.hourly);
+      const entry = { at: Date.now(), data };
+      cache.set(key, entry);
+      if (cache.size > 120) cache.delete(cache.keys().next().value);
+      writeWxStorage(key, data);
+      return data;
+    } catch (e) {
+      if (fallback) return fallback.data;
+      throw e;
+    } finally {
+      inflight.delete(key);
+    }
+  })();
+
+  inflight.set(key, task);
+  return task;
 }
+
 async function weather(points) {
-  const [sea, air] = await Promise.all([fetchHours('sea', points), fetchHours('air', points)]);
-  return points.map((_, i) => ({ sea: sea[i], air: air[i] }));
+  const [seaRes, airRes] = await Promise.allSettled([
+    fetchHours('sea', points, { step: 0.5 }),
+    fetchHours('air', points, { step: 0.5 }),
+  ]);
+  const sea = seaRes.status === 'fulfilled' ? seaRes.value : null;
+  const air = airRes.status === 'fulfilled' ? airRes.value : null;
+  if (!sea && !air) {
+    throw seaRes.reason || airRes.reason || new Error('Hava servisi istek sınırı doldu, biraz bekle.');
+  }
+  return points.map((_, i) => ({ sea: sea?.[i] || null, air: air?.[i] || null }));
 }
+
 function pickHour(h, key, ms) {
   if (!h) return null;
   const i = Math.round((ms / 1000 - h.time[0]) / 3600);
   return h[key]?.[i] ?? null;
 }
+
 function atTime(w, ms) {
-  return { wave: pickHour(w.sea, 'wave_height', ms), per: pickHour(w.sea, 'wave_period', ms), wdir: pickHour(w.sea, 'wave_direction', ms),
-    wind: pickHour(w.air, 'wind_speed_10m', ms), dir: pickHour(w.air, 'wind_direction_10m', ms), gust: pickHour(w.air, 'wind_gusts_10m', ms) };
+  return {
+    wave: pickHour(w.sea, 'wave_height', ms),
+    per: pickHour(w.sea, 'wave_period', ms),
+    wdir: pickHour(w.sea, 'wave_direction', ms),
+    wind: pickHour(w.air, 'wind_speed_10m', ms),
+    dir: pickHour(w.air, 'wind_direction_10m', ms),
+    gust: pickHour(w.air, 'wind_gusts_10m', ms),
+  };
 }
 
-const NX = 13, NY = 9;
+const NX = 9, NY = 6; // 117 yerine 54 nokta (yaklasik %54 daha az API yuku)
 function createWeatherLayer(map, onTime) {
   const pane = map.getContainer();
   const make = (z) => {
@@ -68,12 +164,13 @@ function createWeatherLayer(map, onTime) {
     onTime('Hava alınıyor…');
     const kind = mode === 'wave' ? 'sea' : 'air';
     try {
-      const data = await fetchHours(kind, points);
+      const data = await fetchHours(kind, points, { step: 1.0 });
       if (mine !== run) return;
       grid = { kind, data };
       draw();
     } catch (e) { if (mine === run) onTime(e.message); }
   }
+
   let values = [];
   function sample(x, y) {
     const gx = Math.max(0, Math.min(NX - 1.001, (x / flow.width) * (NX - 1))), gy = Math.max(0, Math.min(NY - 1.001, (y / flow.height) * (NY - 1)));
@@ -85,6 +182,7 @@ function createWeatherLayer(map, onTime) {
     }
     return sum > 0.02 ? { v: v / sum, u: u / sum, w: w / sum } : null;
   }
+
   function draw() {
     clear();
     if (!mode || !grid || (grid.kind === 'sea') !== (mode === 'wave')) return;
@@ -111,6 +209,7 @@ function createWeatherLayer(map, onTime) {
     ctx.globalAlpha = 1;
     if (land) drawLand(ctx, mode === 'wave');
   }
+
   function drawLand(ctx, cut) {
     const b = map.getBounds().pad(0.2);
     ctx.beginPath();
@@ -135,11 +234,12 @@ function createWeatherLayer(map, onTime) {
         }
       }
     }
-    if (cut) { // dalga karada gosterilmez
+    if (cut) {
       ctx.save(); ctx.globalCompositeOperation = 'destination-out'; ctx.fill('evenodd'); ctx.restore();
     }
     ctx.strokeStyle = '#12303a'; ctx.lineWidth = 0.8; ctx.stroke();
   }
+
   function animate() {
     frame = requestAnimationFrame(animate);
     const ctx = flow.getContext('2d'), W = flow.width, H = flow.height;
@@ -161,11 +261,12 @@ function createWeatherLayer(map, onTime) {
     }
     ctx.stroke();
   }
+
   const spawn = () => ({ x: Math.random() * flow.width, y: Math.random() * flow.height, life: 30 + Math.random() * 70 });
   const reset = () => { parts = Array.from({ length: Math.min(2200, (flow.width * flow.height) / 600) }, spawn); };
 
   map.on('movestart zoomstart', () => { clear(); values = []; });
-  map.on('moveend', () => { if (!mode) return; clearTimeout(timer); draw(); grid = null; values = []; clear(); timer = setTimeout(() => load().then(reset), 600); });
+  map.on('moveend', () => { if (!mode) return; clearTimeout(timer); draw(); grid = null; values = []; clear(); timer = setTimeout(() => load().then(reset), 1200); });
   return {
     setMode(m) {
       mode = m; grid = null; values = []; clear(); run++;
