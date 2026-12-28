@@ -169,7 +169,7 @@ async function loadShips() {
     if (map.getZoom() < 6) { $('status').textContent = 'Gemiler için yakınlaş (ücretsiz AIS dünyayı tek seferde vermiyor)'; ships = []; drawShips(); return; }
     const q = viewBox();
     const d = await (await fetch(`/api/ships?s=${q.s}&w=${q.w}&n=${q.n}&e=${q.e}`)).json();
-    ships = d.ships;
+    ships = d.ships || [];
     $('keybtn').hidden = !!d.public;
     for (const s of ships) {
       const t = tracks.get(s.mmsi) || [], p = t.at(-1);
@@ -203,36 +203,220 @@ $('search').oninput = () => {
   }, 400);
 };
 $('keybtn').onclick = async () => {
-  const key = prompt('Open Waters AIS anahtarını yapıştır (openwaters.io/ais/token):');
+  const key = prompt('AIS anahtarını yapıştır:');
   if (!key) return;
   await fetch('/api/key', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key }) });
   loadShips();
 };
 
-/* ---------- Harita katmanlari (Windy overlay) ---------- */
+/* ---------- Harita katmanlari (Harita = OSM/VesselFinder, Rüzgar = Windy, Dalga = Open-Meteo yoğunluk) ---------- */
 const sliderTime = () => Math.ceil(Date.now() / HOUR) * HOUR + +$('wxhour').value * HOUR;
-let mode = '', playing = null;
+let mode = '', playing = null, localWx = null;
+let vfBaseLayer = null, vfSeamarkLayer = null, waveHeatLayer = null, waveFetchTimer = null, waveToken = 0;
+const waveCache = new Map();
 const stop = () => { clearInterval(playing); playing = null; $('play').textContent = '▶'; };
+
+function waveColorRgba(h) {
+  if (h == null || Number.isNaN(h)) return 'rgba(14, 165, 233, 0.14)';
+  if (h < 0.5) return 'rgba(56, 189, 248, 0.25)';
+  if (h < 1.2) return 'rgba(20, 184, 166, 0.36)';
+  if (h < 2.0) return 'rgba(132, 204, 22, 0.42)';
+  if (h < 3.0) return 'rgba(245, 158, 11, 0.48)';
+  if (h < 4.5) return 'rgba(239, 68, 68, 0.54)';
+  return 'rgba(168, 85, 247, 0.60)';
+}
+
+function ensureVfLayers() {
+  if (!map || typeof L === 'undefined') return;
+  if (!vfBaseLayer) {
+    vfBaseLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19,
+      opacity: 1,
+      zIndex: 250,
+      attribution: '&copy; OpenStreetMap',
+    });
+  }
+  if (!vfSeamarkLayer) {
+    vfSeamarkLayer = seamarks || L.tileLayer('https://tiles.openseamap.org/seamark/{z}/{x}/{y}.png', {
+      maxZoom: 18,
+      opacity: 0.9,
+      zIndex: 260,
+      attribution: '&copy; OpenSeaMap',
+    });
+  }
+  if (!waveHeatLayer) {
+    const WaveGrid = L.GridLayer.extend({
+      createTile(coords) {
+        const tile = document.createElement('canvas');
+        const size = this.getTileSize();
+        tile.width = size.x;
+        tile.height = size.y;
+        const ctx = tile.getContext('2d');
+        const hourKey = Math.floor(sliderTime() / HOUR);
+        const key = `${coords.z}/${coords.x}/${coords.y}/${hourKey}`;
+        const h = waveCache.get(key);
+        const grad = ctx.createRadialGradient(size.x * 0.5, size.y * 0.5, size.x * 0.08, size.x * 0.5, size.y * 0.5, size.x * 0.85);
+        const c = waveColorRgba(h);
+        grad.addColorStop(0, c);
+        grad.addColorStop(1, 'rgba(2, 132, 199, 0.08)');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, size.x, size.y);
+        return tile;
+      },
+    });
+    waveHeatLayer = new WaveGrid({ zIndex: 255, opacity: 0.95 });
+  }
+}
+
+async function refreshWaveGrid() {
+  if (mode !== 'wave' || !map || !waveHeatLayer) return;
+  const token = ++waveToken;
+  const b = map.getBounds();
+  const z = Math.max(4, Math.min(10, map.getZoom()));
+  const hourKey = Math.floor(sliderTime() / HOUR);
+  const latStep = Math.max(0.6, (b.getNorth() - b.getSouth()) / 4);
+  const lonStep = Math.max(0.6, (b.getEast() - b.getWest()) / 5);
+  const ptsGrid = [];
+  for (let i = 0; i <= 4; i++) {
+    for (let j = 0; j <= 5; j++) {
+      ptsGrid.push({
+        lat: Number((b.getSouth() + i * latStep).toFixed(2)),
+        lon: Number((b.getWest() + j * lonStep).toFixed(2)),
+      });
+    }
+  }
+  try {
+    const lats = ptsGrid.map((p) => p.lat).join(',');
+    const lons = ptsGrid.map((p) => p.lon).join(',');
+    const url = `https://marine-api.open-meteo.com/v1/marine?latitude=${lats}&longitude=${lons}&hourly=wave_height&timezone=UTC`;
+    const res = await fetch(url);
+    const data = await res.json();
+    if (token !== waveToken || mode !== 'wave') return;
+    const list = Array.isArray(data) ? data : [data];
+    const targetIso = new Date(hourKey * HOUR).toISOString().slice(0, 13);
+    list.forEach((item, idx) => {
+      const p = ptsGrid[idx];
+      if (!p) return;
+      const times = item?.hourly?.time || [];
+      const vals = item?.hourly?.wave_height || [];
+      const foundIdx = times.findIndex((t) => String(t).startsWith(targetIso));
+      const h = foundIdx >= 0 ? vals[foundIdx] : vals[0];
+      const n = 2 ** z;
+      const x = Math.floor(((p.lon + 180) / 360) * n);
+      const latRad = (p.lat * Math.PI) / 180;
+      const y = Math.floor(((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2) * n);
+      waveCache.set(`${z}/${x}/${y}/${hourKey}`, h);
+    });
+    waveHeatLayer.redraw?.();
+  } catch { /* marine api erisimi yoksa sessizce default haritada kal */ }
+}
+
+function setWindyWindVisible(visible) {
+  const box = $('windy');
+  if (!box) return;
+  let styleTag = document.getElementById('rotadalga-wind-hide');
+  if (!styleTag) {
+    styleTag = document.createElement('style');
+    styleTag.id = 'rotadalga-wind-hide';
+    document.head.appendChild(styleTag);
+  }
+  styleTag.textContent = visible
+    ? ''
+    : `
+      #windy canvas:not(.leaflet-zoom-animated),
+      #windy [class*="particle"],
+      #windy [class*="wind-overlay"],
+      #windy .overlay-wind {
+        opacity: 0 !important;
+        pointer-events: none !important;
+      }
+    `;
+}
+
+function ensureLocalWx() {
+  if (!localWx && map && typeof createWeatherLayer === 'function') {
+    localWx = createWeatherLayer(map, (t) => {
+      if (t) $('wxtime').textContent = t;
+    });
+  }
+  return localWx;
+}
+
+function toggleLayer(layer, show) {
+  if (!layer || !map) return;
+  if (show && !map.hasLayer(layer)) layer.addTo(map);
+  if (!show && map.hasLayer(layer)) map.removeLayer(layer);
+}
+
+function applyModeLayer(nextMode) {
+  ensureVfLayers();
+  const wxLayer = ensureLocalWx();
+  const showSeamarks = $('seamarks')?.checked ?? true;
+
+  if (!nextMode) {
+    // HARİTA: VesselFinder tarzı default harita
+    setWindyWindVisible(false);
+    wxLayer?.setMode?.('');
+    toggleLayer(waveHeatLayer, false);
+    toggleLayer(vfBaseLayer, true);
+    toggleLayer(vfSeamarkLayer, showSeamarks);
+    return;
+  }
+
+  if (nextMode === 'wind' || nextMode === 'gust') {
+    // RÜZGAR / ANİ RÜZGAR: Windy renkli rüzgar haritası
+    toggleLayer(vfBaseLayer, false);
+    toggleLayer(vfSeamarkLayer, false);
+    toggleLayer(waveHeatLayer, false);
+    wxLayer?.setMode?.('');
+    setWindyWindVisible(true);
+    if (windyStore) {
+      try { windyStore.set('overlay', 'wind'); } catch {}
+    }
+    return;
+  }
+
+  if (nextMode === 'wave') {
+    // DALGA: Default harita + Open-Meteo dalga boyuna göre yoğunluk katmanı (yoksa sadece default harita)
+    setWindyWindVisible(false);
+    toggleLayer(vfBaseLayer, true);
+    toggleLayer(vfSeamarkLayer, showSeamarks);
+    if (wxLayer?.setMode) {
+      toggleLayer(waveHeatLayer, false);
+      wxLayer.setMode('wave');
+      wxLayer.setTime?.(sliderTime());
+    } else {
+      toggleLayer(waveHeatLayer, true);
+      clearTimeout(waveFetchTimer);
+      waveFetchTimer = setTimeout(refreshWaveGrid, 150);
+    }
+  }
+}
+
 document.querySelectorAll('#layers button').forEach((b) => (b.onclick = () => {
   mode = b.dataset.wx;
   stop();
   document.querySelectorAll('#layers button').forEach((x) => x.classList.toggle('on', x === b));
   $('timeline').hidden = !mode;
-  if (windyStore) {
-    try {
-      if (mode === 'wind' || mode === 'gust') windyStore.set('overlay', 'wind');
-    } catch {}
-  }
+  applyModeLayer(mode);
   if (mode && SCALES[mode]) {
     $('legend').innerHTML = `<span>${SCALES[mode].unit}</span>` + SCALES[mode].stops.map(([v, c]) => `<span style="background:rgb(${c})">${v}</span>`).join('');
   } else {
     $('legend').innerHTML = '';
   }
-  $('wxtime').textContent = when(sliderTime());
+  const t = sliderTime();
+  $('wxtime').textContent = when(t);
+  localWx?.setTime?.(t);
 }));
+
 const moveTime = () => {
   const t = sliderTime();
   $('wxtime').textContent = when(t);
+  localWx?.setTime?.(t);
+  if (mode === 'wave') {
+    clearTimeout(waveFetchTimer);
+    waveFetchTimer = setTimeout(refreshWaveGrid, 200);
+  }
   if (windyStore) { try { windyStore.set('timestamp', t); } catch {} }
 };
 $('wxhour').oninput = moveTime;
@@ -401,7 +585,7 @@ async function port(p) {
     await new Promise((ok) => setTimeout(ok, 3500));
     const d = await (await fetch(url)).json();
     if (mine !== portRun) return;
-    portData.ships = d.ships.filter((s) => legInfo(p, s).dist <= 5);
+    portData.ships = (d.ships || []).filter((s) => legInfo(p, s).dist <= 5);
     renderPort();
   } catch (e) { if (mine === portRun) $('portout').textContent = e.message; }
 }
@@ -432,7 +616,11 @@ function renderPort() {
 
 for (const id of ['maxwave', 'maxwind', 'maxgust']) $(id).oninput = () => { renderWeather(); renderPort(); };
 $('tss').onchange = (e) => tss?.toggle(e.target.checked);
-$('seamarks').onchange = (e) => { if (seamarks) e.target.checked ? seamarks.addTo(map) : map.removeLayer(seamarks); };
+$('seamarks').onchange = (e) => {
+  if (!seamarks) return;
+  if (mode === 'wind' || mode === 'gust') return;
+  e.target.checked ? seamarks.addTo(map) : map.removeLayer(seamarks);
+};
 const d0 = new Date(Date.now() + HOUR); d0.setMinutes(0, 0, 0);
 $('depart').value = new Date(d0 - d0.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 renderSaved();
@@ -447,14 +635,22 @@ windyInit({
   map = windyAPI.map;
   windyStore = windyAPI.store;
   L.control.scale({ imperial: false, nautical: true, maxWidth: 160 }).addTo(map);
-  seamarks = L.tileLayer('https://tiles.openseamap.org/seamark/{z}/{x}/{y}.png', { maxZoom: 18, attribution: '© OpenSeaMap' }).addTo(map);
+  seamarks = L.tileLayer('https://tiles.openseamap.org/seamark/{z}/{x}/{y}.png', { maxZoom: 18, attribution: '© OpenSeaMap' });
   tss = createTssLayer(map, (t) => { if (t) flash(t); });
   shipLayer = L.layerGroup().addTo(map);
   routeLayer = L.layerGroup().addTo(map);
   wxLayer = L.layerGroup().addTo(map);
   trackLayer = L.layerGroup().addTo(map);
 
-  map.on('moveend', loadShips);
+  applyModeLayer(mode);
+
+  map.on('moveend', () => {
+    loadShips();
+    if (mode === 'wave') {
+      clearTimeout(waveFetchTimer);
+      waveFetchTimer = setTimeout(refreshWaveGrid, 250);
+    }
+  });
   map.on('mousemove', (e) => ($('coords').textContent = `${e.latlng.lat.toFixed(4)}, ${e.latlng.wrap().lng.toFixed(4)}`));
   map.on('click', async (e) => {
     $('results').hidden = true;
