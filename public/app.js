@@ -134,26 +134,69 @@ $('keybtn').onclick = async () => {
 /* ---------- Harita katmanlari (Windy overlay) ---------- */
 /* ---------- Harita katmanlari (Windy overlay) ---------- */
 const sliderTime = () => Math.ceil(Date.now() / HOUR) * HOUR + +$('wxhour').value * HOUR;
-let mode = '', playing = null;
+let mode = '', playing = null, localWx = null;
 const stop = () => { clearInterval(playing); playing = null; $('play').textContent = '▶'; };
 
-function setWindyOverlay(nextMode) {
+function ensureLocalWx() {
+  if (!localWx && map && typeof createWeatherLayer === 'function') {
+    localWx = createWeatherLayer(map, (t) => {
+      if (t) $('wxtime').textContent = t;
+    });
+  }
+  return localWx;
+}
+
+function getAllowedOverlays() {
+  try {
+    const allowed = windyStore?.getAllowed?.('overlay');
+    if (Array.isArray(allowed)) return allowed;
+    if (allowed && typeof allowed === 'object') return Object.keys(allowed);
+  } catch {}
+  return [];
+}
+
+function toggleWindyVisuals(show) {
   const box = $('windy');
   if (!box) return;
-  const layers = box.querySelectorAll('canvas, .leaflet-tile-pane, [class*="overlay"], [class*="wind"]');
-  layers.forEach((el) => {
+  const nodes = box.querySelectorAll('canvas, [class*="overlay"], [class*="particle"], [class*="wind"]');
+  nodes.forEach((el) => {
     if (el.closest('.leaflet-marker-pane, .leaflet-popup-pane, .leaflet-tooltip-pane')) return;
-    if (!nextMode) {
-      if (el.matches('canvas, [class*="overlay"], [class*="wind"]')) el.style.opacity = '0';
-    } else {
-      el.style.opacity = '1';
-    }
+    el.style.opacity = show ? '' : '0';
+    el.style.visibility = show ? '' : 'hidden';
   });
-  if (!windyStore) return;
-  try {
-    if (nextMode === 'wind' || nextMode === 'gust') windyStore.set('overlay', 'wind');
-    else if (nextMode === 'wave') windyStore.set('overlay', 'waves');
-  } catch {}
+}
+
+function setWindyOverlay(nextMode) {
+  const allowed = getAllowedOverlays();
+  const wxFallback = ensureLocalWx();
+
+  if (!nextMode) {
+    toggleWindyVisuals(false);
+    wxFallback?.setMode('');
+    return;
+  }
+
+  if (nextMode === 'wind' || nextMode === 'gust') {
+    wxFallback?.setMode('');
+    toggleWindyVisuals(true);
+    const target = (nextMode === 'gust' && allowed.includes('gust')) ? 'gust' : 'wind';
+    if (windyStore && (!allowed.length || allowed.includes(target))) {
+      try { windyStore.set('overlay', target); } catch {}
+    }
+    return;
+  }
+
+  if (nextMode === 'wave') {
+    const windyWave = ['waves', 'swell'].find((k) => allowed.includes(k));
+    if (windyWave && windyStore) {
+      wxFallback?.setMode('');
+      toggleWindyVisuals(true);
+      try { windyStore.set('overlay', windyWave); return; } catch {}
+    }
+    toggleWindyVisuals(false);
+    wxFallback?.setMode('wave');
+    wxFallback?.setTime(sliderTime());
+  }
 }
 
 document.querySelectorAll('#layers button').forEach((b) => (b.onclick = () => {
@@ -167,12 +210,15 @@ document.querySelectorAll('#layers button').forEach((b) => (b.onclick = () => {
   } else {
     $('legend').innerHTML = '';
   }
-  $('wxtime').textContent = when(sliderTime());
+  const t = sliderTime();
+  $('wxtime').textContent = when(t);
+  localWx?.setTime(t);
 }));
 
 const moveTime = () => {
   const t = sliderTime();
   $('wxtime').textContent = when(t);
+  localWx?.setTime(t);
   if (windyStore) { try { windyStore.set('timestamp', t); } catch {} }
 };
 $('wxhour').oninput = moveTime;
