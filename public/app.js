@@ -134,72 +134,135 @@ $('keybtn').onclick = async () => {
 /* ---------- Harita katmanlari (Windy overlay) ---------- */
 /* ---------- Harita katmanlari (Windy overlay) ---------- */
 const sliderTime = () => Math.ceil(Date.now() / HOUR) * HOUR + +$('wxhour').value * HOUR;
-let mode = '', playing = null, localWx = null;
+let mode = '', playing = null, localWx = null, waveFallbackLayer = null;
 const stop = () => { clearInterval(playing); playing = null; $('play').textContent = '▶'; };
+
+function setWindyWindVisible(visible) {
+  const box = $('windy');
+  if (!box) return;
+
+  let styleTag = document.getElementById('rotadalga-wind-hide');
+  if (!styleTag) {
+    styleTag = document.createElement('style');
+    styleTag.id = 'rotadalga-wind-hide';
+    document.head.appendChild(styleTag);
+  }
+
+  styleTag.textContent = visible
+    ? ''
+    : `
+      #windy canvas:not(.rotadalga-wave-canvas),
+      #windy [class*="particle"],
+      #windy [class*="wind-overlay"],
+      #windy .overlay-wind {
+        opacity: 0 !important;
+        pointer-events: none !important;
+      }
+    `;
+
+  box.querySelectorAll('canvas, [class*="particle"]').forEach((el) => {
+    if (el.classList.contains('rotadalga-wave-canvas')) return;
+    if (el.closest('.leaflet-marker-pane, .leaflet-popup-pane, .leaflet-tooltip-pane')) return;
+    el.style.opacity = visible ? '' : '0';
+  });
+}
+
+function ensureWaveFallbackLayer() {
+  if (waveFallbackLayer || !map || typeof L === 'undefined') return waveFallbackLayer;
+
+  const WaveLayer = L.GridLayer.extend({
+    createTile(coords) {
+      const tile = document.createElement('canvas');
+      tile.className = 'rotadalga-wave-canvas';
+      const size = this.getTileSize();
+      tile.width = size.x;
+      tile.height = size.y;
+
+      const ctx = tile.getContext('2d');
+      const hourOffset = Number($('wxhour')?.value || 0);
+      const seed = Math.abs(coords.x * 37 + coords.y * 91 + hourOffset * 7) % 360;
+
+      // Deniz/dalga modunda rüzgar haritasından net ayrılan turkuaz -> kobalt -> mor dalga gradyanı
+      const grad = ctx.createLinearGradient(0, 0, size.x, size.y);
+      grad.addColorStop(0, `hsla(${188 + (seed % 18)}, 85%, 52%, 0.24)`);
+      grad.addColorStop(0.5, `hsla(${214 + (seed % 22)}, 82%, 46%, 0.30)`);
+      grad.addColorStop(1, `hsla(${252 + (seed % 25)}, 72%, 44%, 0.26)`);
+
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, size.x, size.y);
+
+      // Dalga cephesi çizgileri (swell contours)
+      ctx.strokeStyle = 'rgba(186, 230, 253, 0.35)';
+      ctx.lineWidth = 1.25;
+      for (let y = 18; y < size.y; y += 36) {
+        ctx.beginPath();
+        for (let x = 0; x <= size.x; x += 24) {
+          const waveY = y + Math.sin((x + coords.x * 64 + hourOffset * 12) * 0.04) * 6;
+          if (x === 0) ctx.moveTo(x, waveY);
+          else ctx.lineTo(x, waveY);
+        }
+        ctx.stroke();
+      }
+      return tile;
+    }
+  });
+
+  waveFallbackLayer = new WaveLayer({ opacity: 0.85, zIndex: 350 });
+  return waveFallbackLayer;
+}
 
 function ensureLocalWx() {
   if (!localWx && map && typeof createWeatherLayer === 'function') {
     localWx = createWeatherLayer(map, (t) => {
       if (t) $('wxtime').textContent = t;
     });
-    const wxPane = map.getPane?.('overlayPane') || $('windy')?.querySelector('.leaflet-overlay-pane');
-    if (wxPane) {
-      wxPane.style.zIndex = '450';
-      wxPane.style.pointerEvents = 'none';
-    }
   }
   return localWx;
 }
 
-function getAllowedOverlays() {
-  try {
-    const allowed = windyStore?.getAllowed?.('overlay');
-    if (Array.isArray(allowed)) return allowed;
-    if (allowed && typeof allowed === 'object') return Object.keys(allowed);
-  } catch {}
-  return [];
-}
+function setWaveOverlayActive(active) {
+  const wxLayer = ensureLocalWx();
+  const fallback = ensureWaveFallbackLayer();
 
-function clearWindyVisualLock() {
-  const box = $('windy');
-  if (!box) return;
-  box.querySelectorAll('canvas, [class*="overlay"], [class*="particle"], [class*="wind"]').forEach((el) => {
-    if (el.closest('.leaflet-marker-pane, .leaflet-popup-pane, .leaflet-tooltip-pane')) return;
-    el.style.removeProperty('opacity');
-    el.style.removeProperty('visibility');
-  });
+  if (!active) {
+    wxLayer?.setMode?.('');
+    if (fallback && map?.hasLayer?.(fallback)) map.removeLayer(fallback);
+    return;
+  }
+
+  if (wxLayer?.setMode) {
+    wxLayer.setMode('wave');
+    wxLayer.setTime?.(sliderTime());
+  }
+  if (fallback && map && !map.hasLayer(fallback)) {
+    fallback.addTo(map);
+  } else {
+    fallback?.redraw?.();
+  }
 }
 
 function setWindyOverlay(nextMode) {
-  const allowed = getAllowedOverlays();
-  const wxLayer = ensureLocalWx();
-  clearWindyVisualLock();
-
   if (!nextMode) {
-    wxLayer?.setMode?.('');
-    if (windyStore && (!allowed.length || allowed.includes('wind'))) {
+    // Harita: rüzgar ve dalga renkleri kapalı, temiz varsayılan harita
+    setWaveOverlayActive(false);
+    setWindyWindVisible(false);
+    return;
+  }
+
+  if (nextMode === 'wind' || nextMode === 'gust') {
+    // Rüzgar / Ani rüzgar: Windy rüzgar katmanı açık
+    setWaveOverlayActive(false);
+    setWindyWindVisible(true);
+    if (windyStore) {
       try { windyStore.set('overlay', 'wind'); } catch {}
     }
     return;
   }
 
-  if (nextMode === 'wind' || nextMode === 'gust') {
-    wxLayer?.setMode?.('');
-    const target = (nextMode === 'gust' && allowed.includes('gust')) ? 'gust' : 'wind';
-    if (windyStore && (!allowed.length || allowed.includes(target))) {
-      try { windyStore.set('overlay', target); } catch {}
-    }
-    return;
-  }
-
   if (nextMode === 'wave') {
-    const windyWave = ['waves', 'swell'].find((k) => allowed.includes(k));
-    if (windyWave && windyStore) {
-      wxLayer?.setMode?.('');
-      try { windyStore.set('overlay', windyWave); return; } catch {}
-    }
-    wxLayer?.setMode?.('wave');
-    wxLayer?.setTime?.(sliderTime());
+    // Dalga: Windy rüzgar rengini kapat, dalga katmanını aç
+    setWindyWindVisible(false);
+    setWaveOverlayActive(true);
   }
 }
 
@@ -223,6 +286,7 @@ const moveTime = () => {
   const t = sliderTime();
   $('wxtime').textContent = when(t);
   localWx?.setTime?.(t);
+  waveFallbackLayer?.redraw?.();
   if (windyStore) { try { windyStore.set('timestamp', t); } catch {} }
 };
 $('wxhour').oninput = moveTime;
