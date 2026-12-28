@@ -138,24 +138,22 @@ let mode = '', playing = null;
 const stop = () => { clearInterval(playing); playing = null; $('play').textContent = '▶'; };
 
 function setWindyOverlay(nextMode) {
-  const container = $('windy');
-  const overlayNodes = container
-    ? container.querySelectorAll('[class*="overlay"], canvas.overlay')
-    : [];
-
-  if (!nextMode) {
-    overlayNodes.forEach((el) => { el.style.opacity = '0'; });
-    return;
-  }
-
-  overlayNodes.forEach((el) => { el.style.opacity = '1'; });
+  const box = $('windy');
+  if (!box) return;
+  const layers = box.querySelectorAll('canvas, .leaflet-tile-pane, [class*="overlay"], [class*="wind"]');
+  layers.forEach((el) => {
+    if (el.closest('.leaflet-marker-pane, .leaflet-popup-pane, .leaflet-tooltip-pane')) return;
+    if (!nextMode) {
+      if (el.matches('canvas, [class*="overlay"], [class*="wind"]')) el.style.opacity = '0';
+    } else {
+      el.style.opacity = '1';
+    }
+  });
   if (!windyStore) return;
-
-  if (nextMode === 'wind' || nextMode === 'gust') {
-    windyStore.set('overlay', 'wind');
-  } else if (nextMode === 'wave') {
-    try { windyStore.set('overlay', 'swell'); } catch {}
-  }
+  try {
+    if (nextMode === 'wind' || nextMode === 'gust') windyStore.set('overlay', 'wind');
+    else if (nextMode === 'wave') windyStore.set('overlay', 'waves');
+  } catch {}
 }
 
 document.querySelectorAll('#layers button').forEach((b) => (b.onclick = () => {
@@ -175,7 +173,7 @@ document.querySelectorAll('#layers button').forEach((b) => (b.onclick = () => {
 const moveTime = () => {
   const t = sliderTime();
   $('wxtime').textContent = when(t);
-  if (windyStore) windyStore.set('timestamp', t);
+  if (windyStore) { try { windyStore.set('timestamp', t); } catch {} }
 };
 $('wxhour').oninput = moveTime;
 $('play').onclick = () => {
