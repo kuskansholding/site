@@ -132,6 +132,7 @@ $('keybtn').onclick = async () => {
 };
 
 /* ---------- Harita katmanlari (Windy overlay) ---------- */
+/* ---------- Harita katmanlari (Windy overlay) ---------- */
 const sliderTime = () => Math.ceil(Date.now() / HOUR) * HOUR + +$('wxhour').value * HOUR;
 let mode = '', playing = null;
 const stop = () => { clearInterval(playing); playing = null; $('play').textContent = '▶'; };
@@ -139,24 +140,22 @@ const stop = () => { clearInterval(playing); playing = null; $('play').textConte
 function setWindyOverlay(nextMode) {
   const container = $('windy');
   const overlayNodes = container
-    ? container.querySelectorAll('[class*="overlay"], canvas.overlay, .leaflet-overlay-pane')
+    ? container.querySelectorAll('[class*="overlay"], canvas.overlay')
     : [];
 
   if (!nextMode) {
-    overlayNodes.forEach((el) => {
-      if (!el.classList?.contains('leaflet-overlay-pane')) el.style.opacity = '0';
-    });
+    overlayNodes.forEach((el) => { el.style.opacity = '0'; });
     return;
   }
 
-  overlayNodes.forEach((el) => {
-    if (!el.classList?.contains('leaflet-overlay-pane')) el.style.opacity = '1';
-  });
-
+  overlayNodes.forEach((el) => { el.style.opacity = '1'; });
   if (!windyStore) return;
-  if (nextMode === 'wind') windyStore.set('overlay', 'wind');
-  else if (nextMode === 'gust') windyStore.set('overlay', 'gust');
-  else if (nextMode === 'wave') windyStore.set('overlay', 'waves');
+
+  if (nextMode === 'wind' || nextMode === 'gust') {
+    windyStore.set('overlay', 'wind');
+  } else if (nextMode === 'wave') {
+    try { windyStore.set('overlay', 'swell'); } catch {}
+  }
 }
 
 document.querySelectorAll('#layers button').forEach((b) => (b.onclick = () => {
@@ -184,7 +183,6 @@ $('play').onclick = () => {
   $('play').textContent = '❚❚';
   playing = setInterval(() => { $('wxhour').value = (+$('wxhour').value + 3) % 169; moveTime(); }, 800);
 };
-
 /* ---------- Ortak ---------- */
 const num = (v, d = 0) => (v == null ? '–' : v.toFixed(d));
 const arrow = (from) => (from == null ? '' : `<span style="display:inline-block;transform:rotate(${from + 180}deg)">↑</span>`);
