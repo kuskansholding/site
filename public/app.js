@@ -35,9 +35,30 @@ $('close').onclick = () => { openPanel(null); trackLayer?.clearLayers(); };
 const TYPES = [['cargo', 'Kargo', '#3a8f4d'], ['tanker', 'Tanker', '#c0392b'], ['pax', 'Yolcu', '#2471c4'], ['fish', 'Balıkçı', '#d68910'], ['other', 'Diğer / bilinmiyor', '#5d6d7e']];
 const typeOf = (t) => TYPES[t >= 70 && t < 80 ? 0 : t >= 80 && t < 90 ? 1 : t >= 60 && t < 70 ? 2 : t === 30 ? 3 : 4];
 const NAV = { 0: 'Seyirde (makine)', 1: 'Demirde', 2: 'Kumanda altında değil', 3: 'Manevrası kısıtlı', 5: 'Bağlı', 6: 'Karaya oturmuş', 7: 'Balık avında', 8: 'Seyirde (yelken)' };
+const MID_FLAGS = {
+  201: 'Arnavutluk', 207: 'Bulgaristan', 211: 'Almanya', 215: 'Malta', 219: 'Danimarka', 224: 'İspanya',
+  226: 'Fransa', 227: 'Fransa', 228: 'Fransa', 232: 'Birleşik Krallık', 235: 'Birleşik Krallık',
+  236: 'Cebelitarık', 237: 'Yunanistan', 239: 'Yunanistan', 240: 'Yunanistan', 241: 'Yunanistan',
+  244: 'Hollanda', 247: 'İtalya', 248: 'Malta', 249: 'Malta', 255: 'Portekiz', 256: 'Malta',
+  257: 'Norveç', 258: 'Norveç', 259: 'Norveç', 261: 'Polonya', 263: 'Portekiz', 264: 'Romanya',
+  265: 'İsveç', 271: 'Türkiye', 272: 'Ukrayna', 273: 'Rusya', 274: 'Kuzey Makedonya', 275: 'Letonya',
+  276: 'Estonya', 277: 'Litvanya', 278: 'Slovenya', 279: 'Sırbistan', 303: 'ABD', 304: 'Antigua ve Barbuda',
+  305: 'Antigua ve Barbuda', 308: 'Bahamalar', 309: 'Bahamalar', 310: 'Bermuda', 311: 'Bahamalar',
+  316: 'Kanada', 338: 'ABD', 341: 'Barbados', 351: 'Panama', 352: 'Panama', 353: 'Panama',
+  354: 'Panama', 355: 'Panama', 356: 'Panama', 357: 'Panama', 370: 'Panama', 371: 'Panama',
+  372: 'Panama', 373: 'Panama', 374: 'Panama', 412: 'Çin', 413: 'Çin', 414: 'Çin', 416: 'Tayvan',
+  419: 'Hindistan', 422: 'İran', 431: 'Japonya', 440: 'Güney Kore', 441: 'Güney Kore', 477: 'Hong Kong',
+  538: 'Marshall Adaları', 563: 'Singapur', 564: 'Singapur', 565: 'Singapur', 566: 'Singapur',
+  636: 'Liberya', 637: 'Liberya',
+};
 const hidden = new Set(), markers = new Map(), tracks = new Map(), photoCache = new Map();
 let ships = [], selected = null, photoRun = 0;
 
+const flagOf = (s) => {
+  const m = String(s?.mmsi ?? '').replace(/\D/g, '');
+  const mid = m.length === 9 ? Number(m.slice(0, 3)) : null;
+  return mid && MID_FLAGS[mid] ? MID_FLAGS[mid] : null;
+};
 const destOf = (s) => {
   const raw = s?.dest ?? s?.destination ?? s?.dest_name ?? '';
   const clean = String(raw).replace(/@+/g, '').trim();
@@ -107,9 +128,10 @@ function select(s) {
   $('p-ship').innerHTML =
     `<div id="ship-photo-wrap" style="margin-bottom:8px;display:none"><img id="ship-photo" alt="${esc(s.name || 'Gemi')}" style="width:100%;max-height:170px;object-fit:cover;border-radius:8px;display:block"></div>` +
     `<h2><span style="color:${typeOf(s.type)[2]}">▲</span> ${esc(s.name || 'İsimsiz gemi')}</h2><dl>` +
+    row('Varış yeri', destOf(s)) + row('ETA', etaOf(s)) + row('Bayrak', flagOf(s)) +
     row('Tür', typeOf(s.type)[1]) + row('MMSI', s.mmsi) + row('IMO', s.imo) + row('Çağrı işareti', s.call) +
     row('Durum', NAV[s.nav]) + row('Hız (kn)', s.sog) + row('Rota (°)', s.cog) + row('Pruva (°)', s.hdg) +
-    row('Varış yeri', destOf(s)) + row('ETA', etaOf(s)) + row('Boy × en (m)', s.length ? `${s.length} × ${s.beam ?? '?'}` : null) + row('Su çekimi (m)', s.draught) +
+    row('Boy × en (m)', s.length ? `${s.length} × ${s.beam ?? '?'}` : null) + row('Su çekimi (m)', s.draught) +
     row('Konum', `${s.lat.toFixed(4)}, ${s.lon.toFixed(4)}`) + row('Son sinyal', `${s.age} sn önce`) +
     `</dl><div class="row"><button id="here">Rotayı buradan başlat</button><button id="shipwx">Bu konumun havası</button></div>` +
     (lookup ? `<div class="row" style="margin-top:6px"><a href="https://www.vesselfinder.com/vessels/details/${lookup}" target="_blank" rel="noopener">VesselFinder'da Gör</a><a href="https://www.marinetraffic.com/en/ais/details/ships/mmsi:${encodeURIComponent(String(s.mmsi))}" target="_blank" rel="noopener">MarineTraffic</a></div>` : '');
@@ -147,7 +169,7 @@ async function loadShips() {
     if (map.getZoom() < 6) { $('status').textContent = 'Gemiler için yakınlaş (ücretsiz AIS dünyayı tek seferde vermiyor)'; ships = []; drawShips(); return; }
     const q = viewBox();
     const d = await (await fetch(`/api/ships?s=${q.s}&w=${q.w}&n=${q.n}&e=${q.e}`)).json();
-    ships = d.ships || [];
+    ships = d.ships;
     $('keybtn').hidden = !!d.public;
     for (const s of ships) {
       const t = tracks.get(s.mmsi) || [], p = t.at(-1);
@@ -181,7 +203,7 @@ $('search').oninput = () => {
   }, 400);
 };
 $('keybtn').onclick = async () => {
-  const key = prompt('AIS anahtarını yapıştır:');
+  const key = prompt('Open Waters AIS anahtarını yapıştır (openwaters.io/ais/token):');
   if (!key) return;
   await fetch('/api/key', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key }) });
   loadShips();
@@ -379,7 +401,7 @@ async function port(p) {
     await new Promise((ok) => setTimeout(ok, 3500));
     const d = await (await fetch(url)).json();
     if (mine !== portRun) return;
-    portData.ships = (d.ships || []).filter((s) => legInfo(p, s).dist <= 5);
+    portData.ships = d.ships.filter((s) => legInfo(p, s).dist <= 5);
     renderPort();
   } catch (e) { if (mine === portRun) $('portout').textContent = e.message; }
 }
