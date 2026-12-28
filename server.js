@@ -1,10 +1,12 @@
 // RotaDalga - yerel sunucu. Bagimlilik yok, Node 22+ yeterli.
 const http = require('http'), fs = require('fs'), path = require('path');
+const { DatabaseSync } = require('node:sqlite');
 const motor = require('./rota-motoru');
 const { voyage } = require('./yolculuk');
 const PORT = +process.env.PORT || 3000;
 const AIS_URL = process.env.AIS_URL || 'wss://ais.openwaters.io/v0/stream';
 const KEY_FILE = path.join(__dirname, 'anahtar.txt');
+const DB_FILE = path.join(__dirname, 'gemi-katalog.sqlite');
 // Internette yayin modu: SITE_SIFRE tanimliysa sifre sorar ve disariya acilir
 const PASS = process.env.SITE_SIFRE || '';
 const PUBLIC = !!(PASS || process.env.RENDER);
@@ -22,6 +24,91 @@ function allowed(req) {
   return false;
 }
 const STALE_MS = 20 * 60 * 1000, MAX_SHIPS = 4000;
+
+const normSearch = (s) => String(s || '')
+  .replace(/İ/g, 'i').replace(/I/g, 'i').replace(/ı/g, 'i')
+  .replace(/Ğ/g, 'g').replace(/ğ/g, 'g')
+  .replace(/Ü/g, 'u').replace(/ü/g, 'u')
+  .replace(/Ş/g, 's').replace(/ş/g, 's')
+  .replace(/Ö/g, 'o').replace(/ö/g, 'o')
+  .replace(/Ç/g, 'c').replace(/ç/g, 'c')
+  .normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
+  .toLowerCase().replace(/\s+/g, ' ').trim();
+
+// Kalici gemi katalogu (SQLite)
+const db = new DatabaseSync(DB_FILE);
+db.exec(`
+  CREATE TABLE IF NOT EXISTS vessel_catalog (
+    mmsi INTEGER PRIMARY KEY,
+    imo INTEGER,
+    call_sign TEXT,
+    name TEXT,
+    name_norm TEXT,
+    type INTEGER,
+    length INTEGER,
+    beam INTEGER,
+    draught REAL,
+    dest TEXT,
+    eta TEXT,
+    lat REAL,
+    lon REAL,
+    seen INTEGER
+  );
+  CREATE INDEX IF NOT EXISTS idx_vessel_name_norm ON vessel_catalog(name_norm);
+  CREATE INDEX IF NOT EXISTS idx_vessel_imo ON vessel_catalog(imo);
+`);
+const stmtUpsert = db.prepare(`
+  INSERT INTO vessel_catalog (
+    mmsi, imo, call_sign, name, name_norm, type, length, beam, draught, dest, eta, lat, lon, seen
+  ) VALUES (
+    @mmsi, @imo, @call_sign, @name, @name_norm, @type, @length, @beam, @draught, @dest, @eta, @lat, @lon, @seen
+  )
+  ON CONFLICT(mmsi) DO UPDATE SET
+    imo = COALESCE(excluded.imo, vessel_catalog.imo),
+    call_sign = COALESCE(excluded.call_sign, vessel_catalog.call_sign),
+    name = CASE WHEN excluded.name != '' THEN excluded.name ELSE vessel_catalog.name END,
+    name_norm = CASE WHEN excluded.name_norm != '' THEN excluded.name_norm ELSE vessel_catalog.name_norm END,
+    type = COALESCE(excluded.type, vessel_catalog.type),
+    length = COALESCE(excluded.length, vessel_catalog.length),
+    beam = COALESCE(excluded.beam, vessel_catalog.beam),
+    draught = COALESCE(excluded.draught, vessel_catalog.draught),
+    dest = COALESCE(excluded.dest, vessel_catalog.dest),
+    eta = COALESCE(excluded.eta, vessel_catalog.eta),
+    lat = COALESCE(excluded.lat, vessel_catalog.lat),
+    lon = COALESCE(excluded.lon, vessel_catalog.lon),
+    seen = MAX(COALESCE(excluded.seen, 0), COALESCE(vessel_catalog.seen, 0))
+`);
+const stmtFindCatalog = db.prepare(`
+  SELECT mmsi, imo, call_sign AS call, name, type, length, beam, draught, dest, eta, lat, lon, seen
+  FROM vessel_catalog
+  WHERE (@exact_num IS NOT NULL AND (mmsi = @exact_num OR imo = @exact_num))
+     OR (@like_q != '' AND name_norm LIKE @like_q)
+  ORDER BY seen DESC
+  LIMIT @limit
+`);
+
+function saveCatalog(s) {
+  if (!s?.mmsi) return;
+  const cleanName = (s.name || '').trim();
+  try {
+    stmtUpsert.run({
+      mmsi: Number(s.mmsi),
+      imo: s.imo ? Number(s.imo) : null,
+      call_sign: s.call || null,
+      name: cleanName,
+      name_norm: normSearch(cleanName),
+      type: typeof s.type === 'number' ? s.type : null,
+      length: s.length ?? null,
+      beam: s.beam ?? null,
+      draught: s.draught ?? null,
+      dest: s.dest || null,
+      eta: s.eta || null,
+      lat: typeof s.lat === 'number' ? s.lat : null,
+      lon: typeof s.lon === 'number' ? s.lon : null,
+      seen: s.seen || s.t || Date.now(),
+    });
+  } catch { /* katalog yazim hatasi akisi bozmasin */ }
+}
 
 let apiKey = process.env.AIS_KEY || (fs.existsSync(KEY_FILE) ? fs.readFileSync(KEY_FILE, 'utf8').trim() : '');
 const ships = new Map();
@@ -45,10 +132,12 @@ async function snapshot() {
       if (!mmsi || !c || /aton|base|sar/i.test(p.kind || '')) continue;
       const old = ships.get(mmsi) || { mmsi };
       const seen = typeof p.seen === 'number' ? (p.seen > 1e12 ? p.seen : p.seen * 1000) : Date.parse(p.seen) || Date.now();
-      if (old.seen && old.seen > seen) { old.t = Date.now(); continue; }
-      ships.set(mmsi, { ...old, lon: c[0], lat: c[1], t: Date.now(), seen, name: (p.name || old.name || '').trim(),
+      if (old.seen && old.seen > seen) { old.t = Date.now(); saveCatalog(old); continue; }
+      const next = { ...old, lon: c[0], lat: c[1], t: Date.now(), seen, name: (p.name || old.name || '').trim(),
         type: typeof p.type === 'number' ? p.type : old.type, sog: p.sog < 102.3 ? p.sog : null, cog: p.cog < 360 ? p.cog : null,
-        hdg: p.heading < 360 ? p.heading : null, nav: p.nav_status ?? old.nav });
+        hdg: p.heading < 360 ? p.heading : null, nav: p.nav_status ?? old.nav };
+      ships.set(mmsi, next);
+      saveCatalog(next);
     }
   } catch { aisError = 'anlık gemi listesine ulaşılamadı'; }
 }
@@ -106,6 +195,7 @@ function handle(m) {
     s.hdg = body.TrueHeading < 360 ? body.TrueHeading : null;
   }
   ships.delete(s.mmsi); ships.set(s.mmsi, s);
+  saveCatalog(s);
   if (ships.size > MAX_SHIPS * 2) ships.delete(ships.keys().next().value);
 }
 function setView(s, w, n, e) {
@@ -117,16 +207,6 @@ function setView(s, w, n, e) {
   const wait = Math.max(1500, lastSub + 10000 - Date.now());
   subTimer = setTimeout(() => { lastSub = Date.now(); if (ws) subscribe(); else connect(); }, wait);
 }
-
-const normSearch = (s) => String(s || '')
-  .replace(/İ/g, 'i').replace(/I/g, 'i').replace(/ı/g, 'i')
-  .replace(/Ğ/g, 'g').replace(/ğ/g, 'g')
-  .replace(/Ü/g, 'u').replace(/ü/g, 'u')
-  .replace(/Ş/g, 's').replace(/ş/g, 's')
-  .replace(/Ö/g, 'o').replace(/ö/g, 'o')
-  .replace(/Ç/g, 'c').replace(/ç/g, 'c')
-  .normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
-  .toLowerCase().replace(/\s+/g, ' ').trim();
 
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' };
 const json = (res, code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(obj)); };
@@ -172,8 +252,21 @@ http.createServer((req, res) => {
   if (url.pathname === '/api/find') {
     const raw = (url.searchParams.get('q') || '').trim();
     const q = normSearch(raw);
-    const hit = q && [...ships.values()].filter((v) => v.t && (String(v.mmsi) === raw || normSearch(v.name).includes(q))).slice(0, 10);
-    return json(res, 200, { ships: (hit || []).map((v) => ({ ...v, age: Math.round((Date.now() - v.t) / 1000) })) });
+    const now = Date.now();
+    const liveHit = q ? [...ships.values()].filter((v) => v.t && (String(v.mmsi) === raw || String(v.imo || '') === raw || normSearch(v.name).includes(q))).slice(0, 10) : [];
+    const seenMmsi = new Set(liveHit.map((v) => Number(v.mmsi)));
+    const need = Math.max(0, 10 - liveHit.length);
+    const exactNum = /^\d{5,9}$/.test(raw) ? Number(raw) : null;
+    const catHit = q && need ? stmtFindCatalog.all({
+      exact_num: exactNum,
+      like_q: q ? `%${q}%` : '',
+      limit: need + liveHit.length,
+    }).filter((r) => !seenMmsi.has(Number(r.mmsi))).slice(0, need) : [];
+    const merged = [
+      ...liveHit.map((v) => ({ ...v, source: 'live', age: Math.round((now - (v.seen || v.t)) / 1000) })),
+      ...catHit.map((r) => ({ ...r, source: 'catalog', age: r.seen ? Math.round((now - r.seen) / 1000) : null })),
+    ];
+    return json(res, 200, { ships: merged });
   }
   if (!PUBLIC && url.pathname === '/api/key' && req.method === 'POST') {
     if (!(req.headers['content-type'] || '').startsWith('application/json') ||
