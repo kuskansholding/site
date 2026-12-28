@@ -402,10 +402,15 @@ windyInit({
     if (tab === 'port') return port(p);
     const pop = L.popup().setLatLng(e.latlng).setContent('Hava alınıyor…').openOn(map);
     try {
-      const [w] = await weather([p]), t = mode ? sliderTime() : Math.floor(Date.now() / HOUR) * HOUR, x = atTime(w, t);
-      pop.setContent(`<b>${p.lat.toFixed(3)}, ${e.latlng.wrap().lng.toFixed(3)}</b><br>${when(t)}<dl><dt>Rüzgar</dt><dd>${num(x.wind)} kn ${arrow(x.dir)} ${num(x.dir)}°</dd>` +
-        `<dt>Ani rüzgar</dt><dd>${num(x.gust)} kn</dd><dt>Dalga</dt><dd>${num(x.wave, 1)} m ${arrow(x.wdir)}</dd><dt>Periyot</dt><dd>${num(x.per)} sn</dd></dl><b class="${level(x)}">${LABELS[level(x)]}</b>`);
-    } catch (err) { pop.setContent(esc(err.message)); }
+  const [w] = await weather([p]), t = mode ? sliderTime() : Math.floor(Date.now() / HOUR) * HOUR, x = atTime(w, t);
+  if (mode === 'wind' || mode === 'gust') {
+    pop.setContent(`<b>Rüzgar:</b> ${num(x.wind)} kn ${arrow(x.dir)} (hamle ${num(x.gust)} kn)`);
+  } else if (mode === 'wave') {
+    pop.setContent(`<b>Dalga:</b> ${num(x.wave, 1)} m ${arrow(x.wdir)} · ${num(x.per)} sn`);
+  } else {
+    pop.setContent(`<b>${p.lat.toFixed(3)}, ${e.latlng.wrap().lng.toFixed(3)}</b>`);
+  }
+} catch (err) { pop.setContent(esc(err.message)); }
   });
 
   setInterval(loadShips, 4000);
