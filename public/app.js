@@ -135,19 +135,44 @@ $('keybtn').onclick = async () => {
 const sliderTime = () => Math.ceil(Date.now() / HOUR) * HOUR + +$('wxhour').value * HOUR;
 let mode = '', playing = null;
 const stop = () => { clearInterval(playing); playing = null; $('play').textContent = '▶'; };
+
+function setWindyOverlay(nextMode) {
+  const container = $('windy');
+  const overlayNodes = container
+    ? container.querySelectorAll('[class*="overlay"], canvas.overlay, .leaflet-overlay-pane')
+    : [];
+
+  if (!nextMode) {
+    overlayNodes.forEach((el) => {
+      if (!el.classList?.contains('leaflet-overlay-pane')) el.style.opacity = '0';
+    });
+    return;
+  }
+
+  overlayNodes.forEach((el) => {
+    if (!el.classList?.contains('leaflet-overlay-pane')) el.style.opacity = '1';
+  });
+
+  if (!windyStore) return;
+  if (nextMode === 'wind') windyStore.set('overlay', 'wind');
+  else if (nextMode === 'gust') windyStore.set('overlay', 'gust');
+  else if (nextMode === 'wave') windyStore.set('overlay', 'waves');
+}
+
 document.querySelectorAll('#layers button').forEach((b) => (b.onclick = () => {
   mode = b.dataset.wx;
   stop();
   document.querySelectorAll('#layers button').forEach((x) => x.classList.toggle('on', x === b));
   $('timeline').hidden = !mode;
-  if (mode && windyStore) {
-    if (mode === 'wind') windyStore.set('overlay', 'wind');
-    else if (mode === 'gust') windyStore.set('overlay', 'gust');
-    else if (mode === 'wave') windyStore.set('overlay', 'waves');
+  setWindyOverlay(mode);
+  if (mode && SCALES[mode]) {
     $('legend').innerHTML = `<span>${SCALES[mode].unit}</span>` + SCALES[mode].stops.map(([v, c]) => `<span style="background:rgb(${c})">${v}</span>`).join('');
+  } else {
+    $('legend').innerHTML = '';
   }
   $('wxtime').textContent = when(sliderTime());
 }));
+
 const moveTime = () => {
   const t = sliderTime();
   $('wxtime').textContent = when(t);
