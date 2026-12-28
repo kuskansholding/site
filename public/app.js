@@ -14,7 +14,7 @@ let flashTimer;
 function flash(t) { $('hint').textContent = t; $('hint').hidden = false; clearTimeout(flashTimer); flashTimer = setTimeout(() => ($('hint').hidden = true), 4000); }
 
 /* ---------- Panel ---------- */
-let tab = null, drawing = false;
+let tab = null, drawing = false, routeMode = 'auto';
 function setDrawing(v) {
   drawing = v;
   $('draw').textContent = v ? 'Çizimi bitir' : 'Çizime devam et';
@@ -26,7 +26,7 @@ function openPanel(name) {
   $('panel').hidden = !name;
   document.querySelectorAll('#panel section').forEach((x) => (x.hidden = x.id !== 'p-' + name));
   document.querySelectorAll('header [data-panel]').forEach((b) => b.classList.toggle('on', b.dataset.panel === name));
-  setDrawing(name === 'route');
+  setDrawing(name === 'route' && routeMode === 'manual');
 }
 document.querySelectorAll('header [data-panel]').forEach((b) => (b.onclick = () => openPanel(tab === b.dataset.panel ? null : b.dataset.panel)));
 $('close').onclick = () => { openPanel(null); trackLayer?.clearLayers(); };
@@ -211,7 +211,7 @@ function select(s) {
     row('Konum', `${s.lat.toFixed(4)}, ${s.lon.toFixed(4)}`) + row('Son sinyal', `${s.age} sn önce`) +
     `</dl><div class="row"><button id="here">Rotayı buradan başlat</button><button id="shipwx">Bu konumun havası</button></div>` +
     (lookup ? `<div class="row" style="margin-top:6px"><a href="https://www.vesselfinder.com/vessels/details/${lookup}" target="_blank" rel="noopener">VesselFinder'da Gör</a><a href="https://www.marinetraffic.com/en/ais/details/ships/mmsi:${encodeURIComponent(String(s.mmsi))}" target="_blank" rel="noopener">MarineTraffic</a></div>` : '');
-  $('here').onclick = () => { pts = [{ lat: s.lat, lon: s.lon }]; openPanel('route'); drawRoute(); };
+  $('here').onclick = () => startFrom(s);
   $('shipwx').onclick = () => { openPanel('port'); port({ lat: s.lat, lon: s.lon }); };
   trackLayer.clearLayers();
   const t = tracks.get(s.mmsi);
@@ -537,6 +537,7 @@ const midIcon = (i) => L.divIcon({ className: 'midwp', iconSize: [12, 12], html:
 function drawRoute() {
   invalidate();
   routeLayer.clearLayers();
+  if (routeMode === 'auto') return drawAuto();
   if (pts.length > 1) L.polyline(pts, { color: '#0d3b45', weight: 3 }).addTo(routeLayer);
   pts.forEach((p, i) => {
     L.marker(p, { draggable: true, icon: wpIcon(i), zIndexOffset: 500 })
@@ -545,7 +546,7 @@ function drawRoute() {
       .addTo(routeLayer);
     if (!i) return;
     const L1 = legInfo(pts[i - 1], p), mid = along(pts[i - 1], p, 0.5);
-    L.marker(mid, { draggable: true, icon: midIcon })
+    L.marker(mid, { draggable: true, icon: midIcon() })
       .bindTooltip(`${L1.dist.toFixed(1)} mil · ${String(Math.round(L1.brg)).padStart(3, '0')}°`, { permanent: pts.length < 25, direction: 'top', className: 'leg' })
       .on('dragend', (e) => { const ll = e.target.getLatLng(); pts.splice(i, 0, { lat: ll.lat, lon: ll.lng }); drawRoute(); })
       .addTo(routeLayer);
@@ -555,6 +556,7 @@ function drawRoute() {
 function renderTotals() {
   const d = routeLength(pts), h = d / (+$('speed').value || 1);
   $('total').innerHTML = pts.length < 2 ? '' : `<p><span class="big">${d.toFixed(1)} mil</span><br>${Math.floor(h / 24)} gün ${Math.floor(h % 24)} sa ${Math.round((h % 1) * 60) % 60} dk · ${pts.length} nokta</p>`;
+  if (routeMode === 'auto') return autoLegs();
   let cum = 0;
   $('legs').innerHTML = '<table><tr><th>Bacak</th><th>Mil</th><th>Toplam</th><th>Rota</th></tr>' + pts.slice(1).map((p, i) => {
     const l = legInfo(pts[i], p); cum += l.dist;
@@ -637,13 +639,13 @@ function renderSaved() {
   $('saved').querySelectorAll('.item').forEach((el) => (el.onclick = (e) => {
     const all = store.get('routes');
     if (e.target.dataset.del) { all.splice(+e.target.dataset.del, 1); store.set('routes', all); return renderSaved(); }
-    pts = all[+el.dataset.i].pts; drawRoute(); map.fitBounds(L.latLngBounds(pts), { paddingTopLeft: [innerWidth > 700 ? 410 : 20, 40] });
+    loadSaved(all[+el.dataset.i]); map.fitBounds(L.latLngBounds(pts), { paddingTopLeft: [innerWidth > 700 ? 410 : 20, 40] });
   }));
 }
 $('save').onclick = () => {
   if (pts.length < 2) return flash('Önce rota çiz.');
   const name = prompt('Rota adı:');
-  if (name) { store.set('routes', [...store.get('routes'), { name, pts }]); renderSaved(); }
+  if (name) { store.set('routes', [...store.get('routes'), { name, pts, ...autoState() }]); renderSaved(); }
 };
 $('gpx').onclick = () => {
   if (pts.length < 2) return flash('Önce rota çiz.');
@@ -744,6 +746,7 @@ windyInit({
   map.on('click', async (e) => {
     $('results').hidden = true;
     const p = { lat: e.latlng.lat, lon: e.latlng.lng };
+    if (tab === 'route' && routeMode === 'auto' && pickStop(p)) return;
     if (tab === 'route' && drawing) { pts.push(p); return drawRoute(); }
     if (tab === 'port') return port(p);
     const pop = L.popup().setLatLng(e.latlng).setContent('Hava alınıyor…').openOn(map);
