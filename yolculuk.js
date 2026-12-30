@@ -48,11 +48,41 @@ async function load(rest, key, mmsi) {
   return out;
 }
 
+const geoCache = new Map();
+async function geocodePort(rawText, here) {
+  const clean = String(rawText || '').replace(/[^A-Za-z0-9\s-]/g, ' ').replace(/\b(PORT|ANCH|ANCHORAGE|ROADS|OPL|OFF|TERMINAL|TERM|BERTH|STS|BUNKERING|FOR ORDERS|ORDERS)\b/gi, ' ').replace(/\s+/g, ' ').trim();
+  if (clean.length < 4 || /^(none|unknown|sea|waiting|drift|drifting|fishing|patrol|tba|tbd|nil|orders)$/i.test(clean)) return null;
+  const k = clean.toLowerCase();
+  if (geoCache.has(k)) return geoCache.get(k);
+  try {
+    const r = await fetch('https://geocoding-api.open-meteo.com/v1/search?count=6&language=en&name=' + encodeURIComponent(clean), { signal: AbortSignal.timeout(4000) });
+    if (!r.ok) return null;
+    const d = await r.json();
+    const list = (d.results || [])
+      .map((x) => ({ code: x.country_code || 'GEO', name: x.name, country: x.country || '', lat: x.latitude, lon: x.longitude, seaDist: motor.nearestSeaDist({ lat: x.latitude, lon: x.longitude }) }))
+      .filter((x) => x.seaDist <= 35);
+    if (!list.length) { geoCache.set(k, null); return null; }
+    list.sort((a, b) => (here ? motor.dist([here.lon, here.lat], [a.lon, a.lat]) - motor.dist([here.lon, here.lat], [b.lon, b.lat]) : a.seaDist - b.seaDist));
+    const hit = { code: list[0].code, name: list[0].name, country: list[0].country, lat: list[0].lat, lon: list[0].lon };
+    geoCache.set(k, hit);
+    if (geoCache.size > 300) geoCache.delete(geoCache.keys().next().value);
+    return hit;
+  } catch {
+    return null;
+  }
+}
+
 // here: {lat, lon}; dest: AIS'e murettebatin yazdigi varis yeri
 async function voyage(rest, key, mmsi, here, dest) {
   const d = await load(rest, key, mmsi);
   const text = String(d.props.destination || dest || '').replace(/@+/g, '').trim();
-  const { from, to } = motor.parseDestination(text, here);
+  const parsed = motor.parseDestination(text, here);
+  const from = parsed.from;
+  let to = parsed.to;
+  if (!to && text) {
+    const lastPart = text.split(/\s*(?:<>|->|=>|>+| - |\/| TO )\s*/i).map((x) => x.trim()).filter(Boolean).at(-1);
+    if (lastPart) to = await geocodePort(lastPart, here);
+  }
   const origin = from ? { ...from, source: 'ais' } : (() => { const s = lastStop(d.track, here, to); return s && { ...s, source: 'iz' }; })();
   let route = null;
   if (to && motor.dist([here.lon, here.lat], [to.lon, to.lat]) > 3) {
