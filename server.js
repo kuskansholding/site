@@ -171,6 +171,82 @@ function saveCatalog(s) {
   } catch { /* katalog yazim hatasi akisi bozmasin */ }
 }
 
+const { spawn } = require('child_process');
+
+// Sunucu baslarken katalog bossa vessels.csv'yi arka planda otomatik iceri aktar (Render yeniden basladiginda sifirlanmasin)
+function ensureCatalogSeeded() {
+  try {
+    const cnt = db.prepare('SELECT COUNT(*) AS n FROM vessel_catalog').get()?.n || 0;
+    const csvPath = path.join(__dirname, 'vessels.csv');
+    if (cnt < 1000 && fs.existsSync(csvPath)) {
+      console.log(`Katalogda ${cnt} gemi var, vessels.csv arka planda yukleniyor...`);
+      const child = spawn(process.execPath, [path.join(__dirname, 'import-vessels.js'), csvPath], { stdio: 'inherit' });
+      child.on('error', (e) => console.error('Katalog yukleme hatasi:', e.message));
+    }
+  } catch (e) { console.error('Katalog kontrol hatasi:', e.message); }
+}
+
+// Ucretsiz ve anahtarsiz Digitraffic Finland acik AIS kaynagi (metadata + canli konum)
+async function syncDigitraffic() {
+  const headers = { 'Digitraffic-User': 'RotaDalga/2.0' };
+  try {
+    const [metaRes, locRes] = await Promise.all([
+      fetch('https://meri.digitraffic.fi/api/ais/v1/vessels', { headers, signal: AbortSignal.timeout(15000) }),
+      fetch('https://meri.digitraffic.fi/api/ais/v1/locations', { headers, signal: AbortSignal.timeout(15000) }),
+    ]);
+    if (!metaRes.ok) return;
+    const metaList = await metaRes.json();
+    const locMap = new Map();
+    if (locRes.ok) {
+      const locJson = await locRes.json();
+      for (const f of locJson.features || []) {
+        const c = f.geometry?.coordinates, p = f.properties || {};
+        if (f.mmsi && c) locMap.set(Number(f.mmsi), { lon: c[0], lat: c[1], sog: p.sog, cog: p.cog, hdg: p.heading < 360 ? p.heading : null, nav: p.navStat, seen: p.timestampExternal || Date.now() });
+      }
+    }
+    let added = 0;
+    db.exec('BEGIN');
+    try {
+      for (const v of Array.isArray(metaList) ? metaList : []) {
+        const mmsi = Number(v.mmsi);
+        if (!mmsi) continue;
+        const loc = locMap.get(mmsi);
+        const length = (v.referencePointA || 0) + (v.referencePointB || 0) || null;
+        const beam = (v.referencePointC || 0) + (v.referencePointD || 0) || null;
+        const rec = {
+          mmsi,
+          imo: v.imo ? Number(v.imo) : null,
+          call: v.callSign || null,
+          name: (v.name || '').trim(),
+          type: typeof v.shipType === 'number' ? v.shipType : null,
+          length,
+          beam,
+          draught: v.draught ? v.draught / 10 : null,
+          dest: (v.destination || '').trim() || null,
+          eta: null,
+          lat: loc?.lat ?? null,
+          lon: loc?.lon ?? null,
+          seen: loc?.seen || v.timestamp || Date.now(),
+        };
+        saveCatalog(rec);
+        if (loc) {
+          const old = ships.get(mmsi) || { mmsi };
+          if (!old.seen || old.seen < rec.seen) {
+            ships.set(mmsi, { ...old, ...rec, sog: loc.sog, cog: loc.cog, hdg: loc.hdg, nav: loc.nav, t: Date.now() });
+          }
+        }
+        added++;
+      }
+      db.exec('COMMIT');
+    } catch (e) { db.exec('ROLLBACK'); throw e; }
+    console.log(`Digitraffic senkron tamam: ${added} gemi kataloğa işlendi.`);
+  } catch (e) { console.warn('Digitraffic senkron atlandi:', e.message); }
+}
+
+ensureCatalogSeeded();
+setTimeout(syncDigitraffic, 5000);
+setInterval(syncDigitraffic, 15 * 60 * 1000);
+
 let apiKey = process.env.AIS_KEY || (fs.existsSync(KEY_FILE) ? fs.readFileSync(KEY_FILE, 'utf8').trim() : '');
 const ships = new Map();
 const REST_URL = process.env.AIS_REST || 'https://ais.openwaters.io/v1/vessels';
