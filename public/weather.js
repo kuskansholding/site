@@ -113,19 +113,24 @@ async function fetchHours(kind, points, opts = {}) {
 }
 
 async function weather(points) {
-  const [seaRes, airRes] = await Promise.allSettled([
-    fetchHours('sea', points, { step: 0.25 }),
-    fetchHours('air', points, { step: 0.25 }),
-  ]);
-  const sea = seaRes.status === 'fulfilled' ? seaRes.value : null;
-  const air = airRes.status === 'fulfilled' ? airRes.value : null;
-  if (!sea && !air) {
-    throw seaRes.reason || airRes.reason || new Error('Hava servisi istek sınırı doldu, biraz bekle.');
+  const CHUNK = 45;
+  const out = [];
+  for (let i = 0; i < points.length; i += CHUNK) {
+    const slice = points.slice(i, i + CHUNK);
+    const [seaRes, airRes] = await Promise.allSettled([
+      fetchHours('sea', slice, { step: 0.25 }),
+      fetchHours('air', slice, { step: 0.25 }),
+    ]);
+    const sea = seaRes.status === 'fulfilled' ? seaRes.value : null;
+    const air = airRes.status === 'fulfilled' ? airRes.value : null;
+    if (!sea && !air) {
+      throw seaRes.reason || airRes.reason || new Error('Hava servisi istek sınırı doldu, biraz bekle.');
+    }
+    for (let j = 0; j < slice.length; j++) {
+      out.push({ sea: sea?.[j] || sea?.[0] || null, air: air?.[j] || air?.[0] || null });
+    }
   }
-  return points.map((_, i) => ({
-    sea: sea?.[i] || sea?.[0] || null,
-    air: air?.[i] || air?.[0] || null,
-  }));
+  return out;
 }
 
 function pickHour(h, key, ms) {
