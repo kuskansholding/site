@@ -599,6 +599,7 @@ const wpIcon = (i) => L.divIcon({ className: 'wp', iconSize: [22, 22], html: `<d
 const midIcon = (i) => L.divIcon({ className: 'midwp', iconSize: [12, 12], html: '<div></div>' });
 function drawRoute() {
   invalidate();
+  if (!routeLayer) return;
   routeLayer.clearLayers();
   if (routeMode === 'auto') return drawAuto();
   if (pts.length > 1) L.polyline(pts, { color: '#0d3b45', weight: 3 }).addTo(routeLayer);
@@ -609,7 +610,7 @@ function drawRoute() {
       .addTo(routeLayer);
     if (!i) return;
     const L1 = legInfo(pts[i - 1], p), mid = along(pts[i - 1], p, 0.5);
-    L.marker(mid, { draggable: true, icon: midIcon() })
+    L.marker(mid, { draggable: true, icon: midIcon(i) })
       .bindTooltip(`${L1.dist.toFixed(1)} mil · ${String(Math.round(L1.brg)).padStart(3, '0')}°`, { permanent: pts.length < 25, direction: 'top', className: 'leg' })
       .on('dragend', (e) => { const ll = e.target.getLatLng(); pts.splice(i, 0, { lat: ll.lat, lon: ll.lng }); drawRoute(); })
       .addTo(routeLayer);
@@ -632,7 +633,6 @@ $('clear').onclick = () => { pts = []; drawRoute(); };
 $('reverse').onclick = () => { pts.reverse(); drawRoute(); };
 $('speed').oninput = () => { invalidate(); renderTotals(); };
 $('depart').oninput = invalidate;
-$('shift').oninput = invalidate;
 
 async function rowsFor(route, speed, start) {
   const sm = samples(route, Math.max(5, routeLength(route) / 70));
@@ -661,7 +661,7 @@ $('calc').onclick = () => calc();
 $('compare').onclick = async () => {
   const i = inputs();
   if (!i) return;
-  const nm = +$('shift').value || 3, mine = ++run;
+  const nm = 3, mine = ++run;
   $('compareout').textContent = 'Üç rota hesaplanıyor…';
   const options = [['Asıl rota', 0], [`${nm} mil iskele`, -nm], [`${nm} mil sancak`, nm]].map(([name, off]) => ({ name, route: offsetRoute(pts, off) }));
   try {
