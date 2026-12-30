@@ -45,7 +45,7 @@ const MID_FLAGS = {
   265: 'İsveç', 271: 'Türkiye', 272: 'Ukrayna', 273: 'Rusya', 274: 'Kuzey Makedonya', 275: 'Letonya',
   276: 'Estonya', 277: 'Litvanya', 278: 'Slovenya', 279: 'Sırbistan', 303: 'ABD', 304: 'Antigua ve Barbuda',
   305: 'Antigua ve Barbuda', 308: 'Bahamalar', 309: 'Bahamalar', 310: 'Bermuda', 311: 'Bahamalar',
-  316: 'Kanada', 338: 'ABD', 341: 'Barbados', 351: 'Panama', 352: 'Panama', 353: 'Panama',
+  316: 'Kanada', 319: 'Cayman Adaları', 338: 'ABD', 341: 'Barbados', 351: 'Panama', 352: 'Panama', 353: 'Panama',
   354: 'Panama', 355: 'Panama', 356: 'Panama', 357: 'Panama', 370: 'Panama', 371: 'Panama',
   372: 'Panama', 373: 'Panama', 374: 'Panama', 412: 'Çin', 413: 'Çin', 414: 'Çin', 416: 'Tayvan',
   419: 'Hindistan', 422: 'İran', 431: 'Japonya', 440: 'Güney Kore', 441: 'Güney Kore', 477: 'Hong Kong',
@@ -55,10 +55,15 @@ const MID_FLAGS = {
 const hidden = new Set(), markers = new Map(), tracks = new Map(), photoCache = new Map(), iconCache = new Map();
 let ships = [], selected = null, photoRun = 0, shipsAbort = null, drawRaf = null;
 
+const regionTR = typeof Intl !== 'undefined' && Intl.DisplayNames ? new Intl.DisplayNames(['tr'], { type: 'region' }) : null;
 const flagOf = (s) => {
+  const code = String(s?.flag || '').trim().toUpperCase();
+  if (/^[A-Z]{2}$/.test(code) && regionTR) {
+    try { const n = regionTR.of(code); if (n && n !== code) return n; } catch { /* devam */ }
+  }
   const m = String(s?.mmsi ?? '').replace(/\D/g, '');
   const mid = m.length === 9 ? Number(m.slice(0, 3)) : null;
-  return mid && MID_FLAGS[mid] ? MID_FLAGS[mid] : null;
+  return mid && MID_FLAGS[mid] ? MID_FLAGS[mid] : (code || null);
 };
 const destOf = (s) => {
   const raw =
@@ -109,8 +114,8 @@ async function fetchShipPhoto(s) {
 
   const badWords = /(map|chart|diagram|flag|stamp|coat|logo|plan|blueprint|schematic)/i;
   const queries = [
-    s?.imo ? `"${s.imo}" ship` : null,
-    s?.name ? `"${s.name}" vessel OR ship OR tanker OR cargo` : null,
+    s?.imo ? `"${s.imo}" ship OR yacht OR vessel` : null,
+    s?.name ? `"${s.name}" yacht OR vessel OR ship OR tanker OR cargo` : null,
   ].filter(Boolean);
 
   for (const q of queries) {
@@ -249,7 +254,7 @@ function select(s) {
     `<h2><span style="color:${typeOf(s.type)[2]}">▲</span> ${esc(s.name || 'İsimsiz gemi')}</h2><dl>` +
     row('Bayrak', flagOf(s)) +
     row('Tür', typeOf(s.type)[1]) + row('MMSI', s.mmsi) + row('IMO', s.imo) + row('Çağrı işareti', s.call) +
-    row('Durum', NAV[s.nav]) + row('Hız (kn)', s.sog) + row('Rota (°)', s.cog) + row('Pruva (°)', s.hdg) +
+    row('Durum', NAV[s.nav]) + row('Varış', destOf(s)) + row('ETA', etaOf(s)) + row('Hız (kn)', s.sog) + row('Rota (°)', s.cog) + row('Pruva (°)', s.hdg) +
     row('Boy × en (m)', s.length ? `${s.length} × ${s.beam ?? '?'}` : null) + row('Su çekimi (m)', s.draught) +
     row('Konum', hasCoords ? `${Number(s.lat).toFixed(4)}, ${Number(s.lon).toFixed(4)}` : null) + row('Son sinyal', ageText) +
     `</dl><div class="row"><button id="showvoyage" class="primary">Yolculuğu göster</button><button id="here">Rotayı buradan başlat</button><button id="shipwx">Bu konumun havası</button></div>` +
@@ -272,11 +277,32 @@ function select(s) {
     }
   });
 }
-function goShip(s) {
+async function goShip(s) {
   const hasCoords = s?.lat != null && s?.lon != null && Number.isFinite(Number(s.lat)) && Number.isFinite(Number(s.lon));
-  if (hasCoords) map.setView([Number(s.lat), Number(s.lon)], 12);
-  else flash('Bu kaydın son konumu yok; katalog bilgileri gösteriliyor.');
+  if (hasCoords) map.setView([Number(s.lat), Number(s.lon)], 11);
   select(s);
+
+  // Katalogdan veya eski kayittan acildiysa Open Waters'tan canli konum, bayrak, varis, ETA cek
+  if (s?.mmsi && (!hasCoords || s.source === 'catalog' || !destOf(s))) {
+    try {
+      const r = await fetch('/api/ship?mmsi=' + encodeURIComponent(String(s.mmsi)));
+      const d = await r.json();
+      if (d?.ship && selected?.mmsi === s.mmsi) {
+        const merged = { ...s, ...d.ship };
+        if (merged.lat != null && merged.lon != null && Number.isFinite(Number(merged.lat)) && Number.isFinite(Number(merged.lon))) {
+          map.setView([Number(merged.lat), Number(merged.lon)], 11);
+          const idx = ships.findIndex((x) => Number(x.mmsi) === Number(merged.mmsi));
+          if (idx >= 0) ships[idx] = merged; else ships.push(merged);
+          drawShips();
+        }
+        select(merged);
+      } else if (!hasCoords) {
+        flash('Bu geminin güncel AIS sinyali bulunamadı; katalog bilgileri gösteriliyor.');
+      }
+    } catch {
+      if (!hasCoords) flash('Canlı konum alınamadı; katalog bilgileri gösteriliyor.');
+    }
+  }
 }
 
 // Ucretsiz anahtarin alan siniri 400 derece kare
