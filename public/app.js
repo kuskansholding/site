@@ -174,7 +174,8 @@ let shipCanvas = null, shipCtx = null, drawnShips = [], hoveredShip = null, ship
 function ensureShipCanvas() {
   if (shipCanvas || !map) return;
   const c = document.createElement('canvas');
-  c.style.cssText = 'position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;z-index:420';
+  c.className = 'rotadalga-ship-canvas';
+  c.style.cssText = 'position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;z-index:450';
   map.getContainer().appendChild(c);
   shipCanvas = c;
   shipCtx = c.getContext('2d');
@@ -623,26 +624,8 @@ async function refreshWaveGrid() {
   }
 }
 
-function setWindyWindVisible(visible) {
-  const box = $('windy');
-  if (!box) return;
-  let styleTag = document.getElementById('rotadalga-wind-hide');
-  if (!styleTag) {
-    styleTag = document.createElement('style');
-    styleTag.id = 'rotadalga-wind-hide';
-    document.head.appendChild(styleTag);
-  }
-  styleTag.textContent = visible
-    ? ''
-    : `
-      #windy canvas:not(.leaflet-zoom-animated),
-      #windy [class*="particle"],
-      #windy [class*="wind-overlay"],
-      #windy .overlay-wind {
-        opacity: 0 !important;
-        pointer-events: none !important;
-      }
-    `;
+function setWindyWindVisible() {
+  document.getElementById('rotadalga-wind-hide')?.remove();
 }
 
 function ensureLocalWx() {
