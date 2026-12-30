@@ -496,7 +496,7 @@ $('search').oninput = () => {
           return {
             html:
               `<div class="res-top"><span class="res-name"><i style="color:${tp[2]}">▲</i> ${esc(s.name || s.mmsi)}</span>` +
-              `<span class="res-badge ${live ? 'live' : ''}">${live ? 'CANLI' : 'KATALOG'}</span></div>` +
+              `<span class="res-badge ${live ? 'live' : ''}">${live ? 'CANLI' : 'GEMİ'}</span></div>` +
               `<div class="res-sub">${esc(meta)}</div>`,
             go: () => goShip(s),
           };
