@@ -516,8 +516,8 @@ function applyModeLayer(nextMode) {
     return;
   }
 
-  // Rüzgar, ani rüzgar ve dalga: hepsi Open-Meteo verisiyle (weather.js). Windy sadece harita arayüzü.
-  if (nextMode === 'wind' || nextMode === 'gust' || nextMode === 'wave') {
+  // Rüzgar, ani rüzgar, dalga ve ölü dalga (swell 1): hepsi Open-Meteo verisiyle (weather.js). Windy sadece harita arayüzü.
+  if (nextMode === 'wind' || nextMode === 'gust' || nextMode === 'wave' || nextMode === 'swell') {
     setWindyWindVisible(false);
     toggleLayer(vfBaseLayer, true);
     toggleLayer(vfSeamarkLayer, showSeamarks);
@@ -671,7 +671,7 @@ function renderWeather() {
   if (alt) L.polyline(alt, { color: '#7b2cbf', weight: 3, dashArray: '8 6' }).addTo(wxLayer);
   rows.forEach((r) => {
     r.marker = L.circleMarker(r, { radius: 5, color: '#fff', weight: 1, fillColor: COLORS[level(r)], fillOpacity: 1 })
-      .bindPopup(`<b>${when(r.t)}</b> · ${num(r.nm)}. mil<br>Dalga ${num(r.wave, 1)} m ${arrow(r.wdir)}<br>Rüzgar ${num(r.wind)} kn ${arrow(r.dir)} (hamle ${num(r.gust)})`).addTo(wxLayer);
+      .bindPopup(`<b>${when(r.t)}</b> · ${num(r.nm)}. mil<br>Dalga ${num(r.wave, 1)} m ${arrow(r.wdir)} · Ölü dalga ${num(r.swell, 1)} m ${arrow(r.sdir)}<br>Rüzgar ${num(r.wind)} kn ${arrow(r.dir)} (hamle ${num(r.gust)})`).addTo(wxLayer);
   });
   const hours = total / speed;
   $('summary').innerHTML = `<p>Genel durum: <b class="${worst(rows)}">${LABELS[worst(rows)]}</b><br>Varış ${when(rows.at(-1).t)} (${Math.floor(hours)} sa ${Math.round((hours % 1) * 60) % 60} dk)</p>`;
@@ -805,7 +805,9 @@ windyInit({
       if (mode === 'wind' || mode === 'gust') {
         pop.setContent(`<b>Rüzgar:</b> ${num(x.wind)} kn ${arrow(x.dir)} (hamle ${num(x.gust)} kn)`);
       } else if (mode === 'wave') {
-        pop.setContent(`<b>Dalga:</b> ${num(x.wave, 1)} m ${arrow(x.wdir)} · ${num(x.per)} sn`);
+        pop.setContent(`<b>Dalga:</b> ${num(x.wave, 1)} m ${arrow(x.wdir)} · ${num(x.per)} sn<br><b>Ölü dalga (Swell 1):</b> ${num(x.swell, 1)} m ${arrow(x.sdir)} · ${num(x.sper)} sn`);
+      } else if (mode === 'swell') {
+        pop.setContent(`<b>Ölü dalga (Swell 1):</b> ${num(x.swell, 1)} m ${arrow(x.sdir)} · ${num(x.sper)} sn`);
       } else {
         pop.setContent(`<b>${p.lat.toFixed(3)}, ${e.latlng.wrap().lng.toFixed(3)}</b>`);
       }
