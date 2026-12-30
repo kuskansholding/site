@@ -169,67 +169,127 @@ function shipTooltipText(s) {
   return `${esc(s.name || s.mmsi)} · ${esc(s.sog ?? '?')} kn${dst ? ` → ${esc(dst)}` : ''}`;
 }
 
+let shipCanvas = null, shipCtx = null, drawnShips = [], hoveredShip = null, shipTooltip = null;
+
+function ensureShipCanvas() {
+  if (shipCanvas || !map) return;
+  const c = document.createElement('canvas');
+  c.style.cssText = 'position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;z-index:420';
+  map.getContainer().appendChild(c);
+  shipCanvas = c;
+  shipCtx = c.getContext('2d');
+  shipTooltip = L.tooltip({ direction: 'top', offset: [0, -10], interactive: false });
+
+  const findHit = (pt) => {
+    let best = null, bd = 14 * 14;
+    for (let i = drawnShips.length - 1; i >= 0; i--) {
+      const it = drawnShips[i];
+      const dx = it.x - pt.x, dy = it.y - pt.y, d2 = dx * dx + dy * dy;
+      if (d2 <= bd) { bd = d2; best = it; }
+    }
+    return best;
+  };
+
+  map.on('mousemove', (e) => {
+    const hit = findHit(e.containerPoint);
+    if (hit) {
+      map.getContainer().style.cursor = 'pointer';
+      if (hoveredShip !== hit.s) {
+        hoveredShip = hit.s;
+        shipTooltip.setLatLng([hit.s.lat, hit.s.lon - shift]).setContent(shipTooltipText(hit.s));
+        if (!map.hasLayer(shipTooltip)) shipTooltip.addTo(map);
+      } else {
+        shipTooltip.setLatLng([hit.s.lat, hit.s.lon - shift]);
+      }
+    } else if (hoveredShip) {
+      hoveredShip = null;
+      map.getContainer().style.cursor = '';
+      if (map.hasLayer(shipTooltip)) map.removeLayer(shipTooltip);
+    }
+  });
+
+  map.on('move zoom resize', drawShips);
+  map.on('movestart zoomstart', () => {
+    if (hoveredShip && map.hasLayer(shipTooltip)) map.removeLayer(shipTooltip);
+    hoveredShip = null;
+  });
+}
+
+function hitShipAt(containerPoint) {
+  let best = null, bd = 16 * 16;
+  for (let i = drawnShips.length - 1; i >= 0; i--) {
+    const it = drawnShips[i];
+    const dx = it.x - containerPoint.x, dy = it.y - containerPoint.y, d2 = dx * dx + dy * dy;
+    if (d2 <= bd) { bd = d2; best = it.s; }
+  }
+  return best;
+}
+
 function drawShipsNow() {
-  if (!shipLayer || !map) return;
+  if (!map) return;
+  ensureShipCanvas();
+  if (!shipCanvas || !shipCtx) return;
+
+  const sz = map.getSize();
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const cw = Math.round(sz.x * dpr), ch = Math.round(sz.y * dpr);
+  if (shipCanvas.width !== cw || shipCanvas.height !== ch) {
+    shipCanvas.width = cw;
+    shipCanvas.height = ch;
+  }
+  const ctx = shipCtx;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, sz.x, sz.y);
+  drawnShips = [];
+
   const z = map.getZoom();
-  const seen = new Set();
-  const cellPx = z < 9 ? 14 : z < 11 ? 9 : 0;
-  const usedCells = new Set();
+  const baseSize = z < 8 ? 6 : z < 11 ? 8 : 11;
+  const cellPx = z < 8 ? 10 : z < 10 ? 7 : 0;
+  const usedCells = cellPx ? new Set() : null;
   const focusOn = document.body.classList.contains('voyage-focus');
 
   const ordered = [...ships].sort((a, b) => {
     if (selected?.mmsi === a.mmsi) return 1;
     if (selected?.mmsi === b.mmsi) return -1;
-    return (b.sog ?? 0) - (a.sog ?? 0);
+    return (a.sog ?? 0) - (b.sog ?? 0);
   });
+
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 1.3;
 
   for (const s of ordered) {
     if (hidden.has(typeOf(s.type)[0])) continue;
-    const ll = [s.lat, s.lon - shift];
+    const pt = map.latLngToContainerPoint([s.lat, s.lon - shift]);
+    if (pt.x < -20 || pt.y < -20 || pt.x > sz.x + 20 || pt.y > sz.y + 20) continue;
 
-    if (cellPx > 0 && selected?.mmsi !== s.mmsi) {
-      const pt = map.latLngToLayerPoint(ll);
-      const cellKey = `${Math.round(pt.x / cellPx)}:${Math.round(pt.y / cellPx)}`;
-      if (usedCells.has(cellKey)) {
-        const old = markers.get(s.mmsi);
-        if (old) { shipLayer.removeLayer(old); markers.delete(s.mmsi); }
-        continue;
-      }
-      usedCells.add(cellKey);
+    if (usedCells && selected?.mmsi !== s.mmsi) {
+      const ck = `${(pt.x / cellPx) | 0}:${(pt.y / cellPx) | 0}`;
+      if (usedCells.has(ck)) continue;
+      usedCells.add(ck);
     }
 
-    seen.add(s.mmsi);
-    const ic = shipIcon(s);
-    const zOffset = selected?.mmsi === s.mmsi ? 900 : Math.min(400, Math.round((s.sog || 0) * 10));
-    const op = focusOn ? (selected?.mmsi === s.mmsi ? 1 : 0.16) : 1;
-    let m = markers.get(s.mmsi);
-    if (!m) {
-      m = L.marker(ll, { icon: ic, zIndexOffset: zOffset, opacity: op })
-        .on('mouseover', () => {
-          if (!m._bound) {
-            m.bindTooltip(shipTooltipText(m.ship), { direction: 'top', offset: [0, -8] });
-            m._bound = true;
-          } else {
-            m.setTooltipContent(shipTooltipText(m.ship));
-          }
-          m.openTooltip();
-        })
-        .on('mouseout', () => { if (m._bound) m.closeTooltip(); })
-        .on('click', () => select(m.ship))
-        .addTo(shipLayer);
-      m._iconKey = ic.options.html;
-      markers.set(s.mmsi, m);
-    } else {
-      m.setLatLng(ll).setZIndexOffset(zOffset).setOpacity(op);
-      if (m._iconKey !== ic.options.html) {
-        m.setIcon(ic);
-        m._iconKey = ic.options.html;
-      }
-      if (m._bound && m.isTooltipOpen?.()) m.setTooltipContent(shipTooltipText(s));
-    }
-    m.ship = s;
+    const isSel = selected?.mmsi === s.mmsi;
+    const op = focusOn ? (isSel ? 1 : 0.16) : 1;
+    const rad = ((Number(s.hdg ?? s.cog ?? 0)) * Math.PI) / 180;
+    const r = isSel ? baseSize + 2 : baseSize;
+
+    ctx.save();
+    ctx.globalAlpha = op;
+    ctx.translate(pt.x, pt.y);
+    ctx.rotate(rad);
+    ctx.fillStyle = typeOf(s.type)[2];
+    ctx.beginPath();
+    ctx.moveTo(0, -r * 0.95);
+    ctx.lineTo(r * 0.55, r * 0.8);
+    ctx.lineTo(0, r * 0.5);
+    ctx.lineTo(-r * 0.55, r * 0.8);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+
+    drawnShips.push({ x: pt.x, y: pt.y, s });
   }
-  for (const [id, m] of markers) if (!seen.has(id)) { shipLayer.removeLayer(m); markers.delete(id); }
 }
 
 function drawShips() {
@@ -863,15 +923,16 @@ const d0 = new Date(Date.now() + HOUR); d0.setMinutes(0, 0, 0);
 $('depart').value = new Date(d0 - d0.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 renderSaved();
 
-/* ---------- Windy Map Forecast API Baslatma ---------- */
-windyInit({
-  key: '6KusvDnkMbUzfojqap5zDikJDsgWhADf',
-  lat: 36.85,
-  lon: 36.05,
-  zoom: 10
-}, (windyAPI) => {
-  map = windyAPI.map;
-  windyStore = windyAPI.store;
+/* ---------- Saf Leaflet Harita Baslatma (Sifir Windy WebGL yuku, Canvas destekli) ---------- */
+(function initMap() {
+  map = L.map('windy', {
+    center: [36.85, 36.05],
+    zoom: 10,
+    minZoom: 3,
+    maxZoom: 19,
+    preferCanvas: true,
+    zoomControl: true,
+  });
   L.control.scale({ imperial: false, nautical: true, maxWidth: 160 }).addTo(map);
   seamarks = L.tileLayer('https://tiles.openseamap.org/seamark/{z}/{x}/{y}.png', { maxZoom: 19, maxNativeZoom: 18, attribution: '© OpenSeaMap' });
   tss = createTssLayer(map, (t) => { if (t) flash(t); });
@@ -881,6 +942,7 @@ windyInit({
   trackLayer = L.layerGroup().addTo(map);
 
   applyModeLayer(mode);
+  ensureShipCanvas();
 
   map.on('zoomend', drawShips);
   map.on('moveend', () => {
@@ -893,6 +955,10 @@ windyInit({
   map.on('mousemove', (e) => ($('coords').textContent = `${e.latlng.lat.toFixed(4)}, ${e.latlng.wrap().lng.toFixed(4)}`));
   map.on('click', async (e) => {
     $('results').hidden = true;
+    if (tab !== 'route' || !drawing) {
+      const hit = hitShipAt(e.containerPoint);
+      if (hit) { select(hit); return; }
+    }
     const p = { lat: e.latlng.lat, lon: e.latlng.lng };
     if (tab === 'route' && routeMode === 'auto' && pickStop(p)) return;
     if (tab === 'route' && drawing) { pts.push(p); return drawRoute(); }
@@ -912,6 +978,6 @@ windyInit({
     } catch (err) { pop.setContent(esc(err.message)); }
   });
 
-  setInterval(loadShips, 6000);
+  setInterval(() => { if (!document.hidden) loadShips(); }, 8000);
   loadShips();
-});
+})();
