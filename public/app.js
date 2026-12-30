@@ -308,18 +308,40 @@ function select(s) {
   const runId = ++photoRun;
   const row = (k, v) => `<dt>${k}</dt><dd>${esc(v ?? '–')}</dd>`;
   const lookup = shipLookupId(s);
-  const ageText = s.age != null ? `${s.age} sn önce` : null;
+  const ageText = s.age != null ? (s.age < 60 ? `${s.age} sn önce` : s.age < 3600 ? `${Math.round(s.age / 60)} dk önce` : `${Math.round(s.age / 3600)} sa önce`) : null;
   const hasCoords = s.lat != null && s.lon != null && Number.isFinite(Number(s.lat)) && Number.isFinite(Number(s.lon));
+  const tp = typeOf(s.type);
+  const fl = flagOf(s);
+  const dst = destOf(s);
+  const eta = etaOf(s);
+  const navTxt = NAV[s.nav] || null;
+  const navCls = s.nav === 0 || s.nav === 8 ? 'ok' : s.nav === 1 || s.nav === 5 ? 'mid' : '';
+
   $('p-ship').innerHTML =
-    `<div id="ship-photo-wrap" style="margin-bottom:8px;display:none"><img id="ship-photo" alt="${esc(s.name || 'Gemi')}" style="width:100%;max-height:170px;object-fit:cover;border-radius:8px;display:block"></div>` +
-    `<h2><span style="color:${typeOf(s.type)[2]}">▲</span> ${esc(s.name || 'İsimsiz gemi')}</h2><dl>` +
-    row('Bayrak', flagOf(s)) +
-    row('Tür', typeOf(s.type)[1]) + row('MMSI', s.mmsi) + row('IMO', s.imo) + row('Çağrı işareti', s.call) +
-    row('Durum', NAV[s.nav]) + row('Varış', destOf(s)) + row('ETA', etaOf(s)) + row('Hız (kn)', s.sog) + row('Rota (°)', s.cog) + row('Pruva (°)', s.hdg) +
-    row('Boy × en (m)', s.length ? `${s.length} × ${s.beam ?? '?'}` : null) + row('Su çekimi (m)', s.draught) +
-    row('Konum', hasCoords ? `${Number(s.lat).toFixed(4)}, ${Number(s.lon).toFixed(4)}` : null) + row('Son sinyal', ageText) +
-    `</dl><div class="row"><button id="showvoyage" class="primary">Yolculuğu göster</button><button id="here">Rotayı buradan başlat</button><button id="shipwx">Bu konumun havası</button></div>` +
-    (lookup ? `<div class="row" style="margin-top:6px"><a href="https://www.vesselfinder.com/vessels/details/${lookup}" target="_blank" rel="noopener">VesselFinder'da Gör</a><a href="https://www.marinetraffic.com/en/ais/details/ships/mmsi:${encodeURIComponent(String(s.mmsi))}" target="_blank" rel="noopener">MarineTraffic</a></div>` : '');
+    `<div id="ship-photo-wrap" class="ship-photo-wrap" style="display:none"><img id="ship-photo" alt="${esc(s.name || 'Gemi')}"></div>` +
+    `<div class="ship-head">` +
+      `<h2><span class="ship-dot" style="background:${tp[2]}"></span>${esc(s.name || 'İsimsiz gemi')}</h2>` +
+      `<div class="ship-pills">` +
+        `<span class="pill" style="border-color:${tp[2]}55;color:${tp[2]}">${esc(tp[1])}</span>` +
+        (fl ? `<span class="pill">${esc(fl)}</span>` : '') +
+        (navTxt ? `<span class="pill ${navCls}">${esc(navTxt)}</span>` : '') +
+      `</div>` +
+    `</div>` +
+    `<div class="kpi-grid">` +
+      `<div class="kpi"><small>Hız</small><b>${s.sog != null ? esc(s.sog) + ' kn' : '–'}</b></div>` +
+      `<div class="kpi"><small>Rota</small><b>${s.cog != null ? esc(s.cog) + '°' : '–'}</b></div>` +
+      `<div class="kpi"><small>Pruva</small><b>${s.hdg != null ? esc(s.hdg) + '°' : '–'}</b></div>` +
+      `<div class="kpi"><small>Su çekimi</small><b>${s.draught != null ? esc(s.draught) + ' m' : '–'}</b></div>` +
+    `</div>` +
+    (dst || eta ? `<div class="dest-strip"><div><small>Varış</small><b>${esc(dst || '—')}</b></div>${eta ? `<div class="dest-eta"><small>ETA</small><b>${esc(eta)}</b></div>` : ''}</div>` : '') +
+    `<dl>` +
+      row('MMSI', s.mmsi) + row('IMO', s.imo) + row('Çağrı işareti', s.call) +
+      row('Boy × en (m)', s.length ? `${s.length} × ${s.beam ?? '?'}` : null) +
+      row('Konum', hasCoords ? `${Number(s.lat).toFixed(4)}, ${Number(s.lon).toFixed(4)}` : null) +
+      row('Son sinyal', ageText) +
+    `</dl>` +
+    `<div class="row"><button id="showvoyage" class="primary">Yolculuğu göster</button><button id="here">Rotayı buradan başlat</button><button id="shipwx">Bu konumun havası</button></div>` +
+    (lookup ? `<div class="ext-links"><a href="https://www.vesselfinder.com/vessels/details/${lookup}" target="_blank" rel="noopener">VesselFinder'da Gör ↗</a><a href="https://www.marinetraffic.com/en/ais/details/ships/mmsi:${encodeURIComponent(String(s.mmsi))}" target="_blank" rel="noopener">MarineTraffic ↗</a></div>` : '');
   $('showvoyage').onclick = () => {
     if (!hasCoords) return flash('Bu kaydın konumu yok.');
     showVoyage(s, { fit: true });
