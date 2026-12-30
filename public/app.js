@@ -730,7 +730,7 @@ const arrow = (from) => (from == null ? '' : `<span style="display:inline-block;
 const when = (ms) => new Date(ms).toLocaleString('tr-TR', { weekday: 'short', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
 const dayName = (ms) => new Date(ms).toLocaleDateString('tr-TR', { weekday: 'long', day: 'numeric', month: 'long' });
 function level(x) {
-  const lim = [['wave', +$('maxwave').value], ['wind', +$('maxwind').value], ['gust', +$('maxgust').value]];
+  const lim = [['wave', +$('maxwave').value], ['swell', +$('maxswell').value], ['wind', +$('maxwind').value], ['gust', +$('maxgust').value]];
   if (lim.some(([k, m]) => x[k] != null && x[k] > m)) return 'bad';
   if (x.wave == null || x.wind == null) return 'none';
   return lim.some(([k, m]) => x[k] != null && x[k] > m * 0.8) ? 'mid' : 'ok';
@@ -939,7 +939,7 @@ function renderPort() {
   $('portout').querySelectorAll('.item').forEach((el) => (el.onclick = () => select(anchored[+el.dataset.i])));
 }
 
-for (const id of ['maxwave', 'maxwind', 'maxgust']) $(id).oninput = () => { renderWeather(); renderPort(); };
+for (const id of ['maxwave', 'maxswell', 'maxwind', 'maxgust']) $(id).oninput = () => { renderWeather(); renderPort(); };
 $('tss').onchange = (e) => tss?.toggle(e.target.checked);
 $('seamarks').onchange = (e) => {
   if (!seamarks) return;
