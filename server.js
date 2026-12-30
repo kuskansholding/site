@@ -399,6 +399,50 @@ http.createServer((req, res) => {
     return json(res, 200, { hasKey: !!apiKey, public: PUBLIC, connected: !!ws && ws.readyState === 1, error: aisError,
       silent: lastMsg ? Math.round((now - lastMsg) / 1000) : null, ships: out.slice(-MAX_SHIPS) });
   }
+  if (url.pathname === '/api/ship') {
+    const mmsi = String(url.searchParams.get('mmsi') || '').replace(/\D/g, '');
+    if (!/^\d{5,9}$/.test(mmsi)) return json(res, 400, { error: 'Geçersiz MMSI' });
+    const headers = { 'User-Agent': 'RotaDalga/2.0' };
+    if (apiKey) headers.Authorization = 'Bearer ' + apiKey;
+    fetch(`${REST_URL}/${mmsi.padStart(9, '0')}`, { headers, signal: AbortSignal.timeout(12000) })
+      .then(async (r) => {
+        if (!r.ok) return json(res, 200, { ship: null, status: r.status });
+        const f = await r.json();
+        const p = f.properties || {}, c = f.geometry?.coordinates;
+        const id = Number(p.mmsi ?? f.id ?? mmsi);
+        const old = ships.get(id) || { mmsi: id };
+        const seen = typeof p.seen === 'number'
+          ? (p.seen > 1e12 ? p.seen : p.seen * 1000)
+          : Date.parse(p.last_seen || p.seen || '') || Date.now();
+        const next = {
+          ...old,
+          mmsi: id,
+          imo: p.imo ? Number(p.imo) : old.imo,
+          call: (p.callsign || p.call_sign || old.call || '').trim() || undefined,
+          name: (p.name || old.name || '').trim(),
+          flag: (p.flag || old.flag || '').trim() || undefined,
+          type: typeof p.type === 'number' ? p.type : old.type,
+          length: p.length ?? old.length,
+          beam: p.beam ?? old.beam,
+          draught: p.draught ?? old.draught,
+          dest: String(p.destination || old.dest || '').replace(/@+/g, '').trim() || undefined,
+          eta: p.eta || old.eta || undefined,
+          sog: p.sog != null && p.sog < 102.3 ? p.sog : old.sog,
+          cog: p.cog != null && p.cog < 360 ? p.cog : old.cog,
+          hdg: p.heading != null && p.heading < 360 ? p.heading : old.hdg,
+          nav: p.nav_status ?? old.nav,
+          lon: Array.isArray(c) ? c[0] : old.lon,
+          lat: Array.isArray(c) ? c[1] : old.lat,
+          seen,
+          t: Date.now(),
+        };
+        if (next.lat != null && next.lon != null) ships.set(id, next);
+        saveCatalog(next);
+        return json(res, 200, { ship: { ...next, source: 'live', age: Math.round((Date.now() - seen) / 1000) } });
+      })
+      .catch(() => json(res, 200, { ship: null }));
+    return;
+  }
   if (url.pathname === '/api/find') {
     const raw = (url.searchParams.get('q') || '').trim();
     const q = normSearch(raw);
