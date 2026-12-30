@@ -782,7 +782,9 @@ $('speed').oninput = () => { invalidate(); renderTotals(); };
 $('depart').oninput = invalidate;
 
 async function rowsFor(route, speed, start) {
-  const sm = samples(route, Math.max(15, routeLength(route) / 24));
+  const len = routeLength(route);
+  const targetPts = Math.min(95, Math.max(12, Math.round(10 + len / 26)));
+  const sm = samples(route, Math.max(4, len / targetPts));
   const w = await weather(sm.list);
   return { total: sm.total, rows: sm.list.map((p, i) => { const t = start + (p.nm / speed) * HOUR; return { ...p, t, ...atTime(w[i], t) }; }) };
 }
@@ -823,21 +825,44 @@ $('compare').onclick = async () => {
     }));
   } catch (e) { if (mine === run) $('compareout').textContent = e.message; }
 };
+let dayHighlight = null;
 function renderWeather() {
   if (!last) return;
   const { rows, total, speed, alt } = last;
   wxLayer.clearLayers();
+  dayHighlight = null;
   if (alt) L.polyline(alt, { color: '#7b2cbf', weight: 3, dashArray: '8 6' }).addTo(wxLayer);
   rows.forEach((r) => {
     r.marker = L.circleMarker(r, { radius: 5, color: '#fff', weight: 1, fillColor: COLORS[level(r)], fillOpacity: 1 })
       .bindPopup(`<b>${when(r.t)}</b> · ${num(r.nm)}. mil<br>Dalga ${num(r.wave, 1)} m ${arrow(r.wdir)} · Ölü dalga ${num(r.swell, 1)} m ${arrow(r.sdir)}<br>Rüzgar ${num(r.wind)} kn ${arrow(r.dir)} (hamle ${num(r.gust)})`).addTo(wxLayer);
   });
   const hours = total / speed;
-  $('summary').innerHTML = `<p>Genel durum: <b class="${worst(rows)}">${LABELS[worst(rows)]}</b><br>Varış ${when(rows.at(-1).t)} (${Math.floor(hours)} sa ${Math.round((hours % 1) * 60) % 60} dk)</p>`;
+  $('summary').innerHTML = `<p>Genel durum: <b class="${worst(rows)}">${LABELS[worst(rows)]}</b><br>Varış ${when(rows.at(-1).t)} (${Math.floor(hours)} sa ${Math.round((hours % 1) * 60) % 60} dk · ${rows.length} nokta)</p>`;
   const days = new Map();
   for (const r of rows) { const k = dayName(r.t); if (!days.has(k)) days.set(k, []); days.get(k).push(r); }
-  $('daily').innerHTML = '<h3>Gün gün</h3><table><tr><th>Gün</th><th>Mil</th><th>Dalga</th><th>Rüzgar</th><th>Hamle</th></tr>' +
-    [...days].map(([d, r]) => `<tr class="${worst(r)}"><td>${d}</td><td>${num(r[0].nm)}–${num(r.at(-1).nm)}</td><td>${num(maxOf(r, 'wave'), 1)}</td><td>${num(maxOf(r, 'wind'))}</td><td>${num(maxOf(r, 'gust'))}</td></tr>`).join('') + '</table>';
+  const dayEntries = [...days];
+  $('daily').innerHTML = '<h3>Gün gün</h3><table><thead><tr><th>Gün</th><th>Mil</th><th>Dalga</th><th>Rüzgar</th><th>Hamle</th></tr></thead><tbody>' +
+    dayEntries.map(([d, r]) => `<tr class="${worst(r)}" title="Haritada bu günü göster"><td>${d}</td><td>${num(r[0].nm)}–${num(r.at(-1).nm)}</td><td>${num(maxOf(r, 'wave'), 1)}</td><td>${num(maxOf(r, 'wind'))}</td><td>${num(maxOf(r, 'gust'))}</td></tr>`).join('') + '</tbody></table>';
+  [...$('daily').querySelectorAll('tbody tr')].forEach((tr, i) => (tr.onclick = () => {
+    $('daily').querySelectorAll('tbody tr').forEach((x) => x.classList.remove('day-active'));
+    tr.classList.add('day-active');
+    const dayRows = dayEntries[i]?.[1] || [];
+    if (!dayRows.length) return;
+    if (dayHighlight) { wxLayer.removeLayer(dayHighlight); dayHighlight = null; }
+    if (dayRows.length > 1) {
+      dayHighlight = L.polyline(dayRows.map((p) => [p.lat, p.lon]), { color: '#38bdf8', weight: 7, opacity: 0.72, interactive: false }).addTo(wxLayer);
+      dayHighlight.bringToBack();
+      map.fitBounds(L.latLngBounds(dayRows.map((p) => [p.lat, p.lon])), {
+        paddingTopLeft: [innerWidth > 768 ? 430 : 30, 60],
+        paddingBottomRight: [50, 50],
+        maxZoom: 9,
+      });
+    } else {
+      map.setView([dayRows[0].lat, dayRows[0].lon], 9);
+    }
+    const mid = dayRows[Math.floor(dayRows.length / 2)];
+    mid?.marker?.openPopup();
+  }));
   $('table').innerHTML = '<h3>Nokta nokta</h3><table><thead><tr><th>Saat</th><th>Mil</th><th>Dalga m</th><th>Rüzgar</th><th>Hamle</th></tr></thead><tbody>' +
     rows.map((r) => `<tr class="${level(r)}"><td>${when(r.t)}</td><td>${num(r.nm)}</td><td>${num(r.wave, 1)} ${arrow(r.wdir)}</td><td>${num(r.wind)} ${arrow(r.dir)}</td><td>${num(r.gust)}</td></tr>`).join('') + '</tbody></table>';
   [...$('table').querySelectorAll('tbody tr')].forEach((tr, i) => (tr.onclick = () => { map.panTo(rows[i]); rows[i].marker.openPopup(); }));
