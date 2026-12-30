@@ -6,35 +6,20 @@ function setVoyageFocus(active) {
   document.body.classList.toggle('voyage-focus', !!active);
   if (active) {
     if (!voyageFocusState) {
-      const savedMarkers = [];
-      markers.forEach((m, id) => {
-        savedMarkers.push([id, m.options?.opacity ?? 1]);
-      });
       voyageFocusState = {
         seamarksOpacity: seamarks?.options?.opacity,
         vfBaseOpacity: vfBaseLayer?.options?.opacity,
-        markers: savedMarkers,
       };
     }
     seamarks?.setOpacity?.(0.18);
     vfBaseLayer?.setOpacity?.(0.45);
-    markers.forEach((m, id) => {
-      if (selected?.mmsi === id) {
-        m.setOpacity?.(1);
-      } else {
-        m.setOpacity?.(0.16);
-      }
-    });
   } else if (voyageFocusState) {
     const st = voyageFocusState;
     voyageFocusState = null;
     if (st.seamarksOpacity != null) seamarks?.setOpacity?.(st.seamarksOpacity);
     if (st.vfBaseOpacity != null) vfBaseLayer?.setOpacity?.(st.vfBaseOpacity);
-    const savedMap = new Map(st.markers);
-    markers.forEach((m, id) => {
-      m.setOpacity?.(savedMap.has(id) ? savedMap.get(id) : 1);
-    });
   }
+  drawShips?.();
 }
 
 function sanitizeTrack(list, anchor) {
