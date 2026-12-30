@@ -176,16 +176,37 @@ const plain = (s) => String(s || '')
   .replace(/Ç/g, 'c').replace(/ç/g, 'c')
   .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
   .toLowerCase().trim();
-const PORTS = load('limanlar.json').map(([code, name, country, lat, lon]) => ({ code, name, country, lat, lon, key: plain(name), ckey: plain(code) }));
+const STOP_WORDS = new Set(['al', 'el', 'de', 'del', 'la', 'las', 'le', 'les', 'da', 'do', 'dos', 'of', 'the', 'port', 'porto', 'puerto', 'mina', 'bandar', 'ras', 'new', 'saint', 'st', 'san', 'santa']);
+const NOISE_RE = /\b(PORT|ANCH|ANCHORAGE|ROADS|OPL|OFF|OFFSHORE|PILOT|TERMINAL|TERM|BERTH|BUOY|STS|BUNKERING|HARBOR|HARBOUR|FOR ORDERS|ORDERS|AREA|ZONE)\b/g;
+const toWords = (s) => plain(s).split(/[^a-z0-9]+/).filter(Boolean);
+const toCore = (s) => {
+  const w = toWords(s).filter((x) => !STOP_WORDS.has(x));
+  return w.length ? w.join(' ') : toWords(s).join(' ');
+};
+const toCompact = (s) => s.replace(/[^a-z0-9]/g, '');
+
+const PORTS = load('limanlar.json').map(([code, name, country, lat, lon]) => {
+  const key = plain(name);
+  const core = toCore(name);
+  return {
+    code, name, country, lat, lon,
+    key,
+    ckey: plain(code),
+    compact: toCompact(key),
+    core,
+    coreCompact: toCompact(core),
+    words: toWords(name),
+  };
+});
 function ports(q) {
   const k = plain(q);
   if (k.length < 2) return [];
   const score = (p) => {
-    if (p.ckey === k || p.key === k) return 0;
+    if (p.ckey === k || p.key === k || p.core === k) return 0;
     if (p.ckey.startsWith(k)) return 1;
-    if (p.key.startsWith(k)) return 2;
+    if (p.key.startsWith(k) || p.core.startsWith(k)) return 2;
     if (p.ckey.includes(k)) return 3;
-    if (p.key.includes(k)) return 4;
+    if (p.key.includes(k) || p.core.includes(k)) return 4;
     return 9;
   };
   // Yazim hatasi toleransi: Levenshtein mesafesi (isim, ismin on eki ve her kelime icin)
@@ -206,8 +227,8 @@ function ports(q) {
     return prev[b.length];
   };
   const fuzzy = (p) => {
-    let d = Math.min(lev(k, p.key), lev(k, p.key.slice(0, k.length)));
-    for (const w of p.key.split(/[^a-z0-9]+/)) if (w.length >= 3) d = Math.min(d, lev(k, w));
+    let d = Math.min(lev(k, p.key), lev(k, p.core), lev(k, p.key.slice(0, k.length)));
+    for (const w of p.words) if (w.length >= 3) d = Math.min(d, lev(k, w));
     return d;
   };
   const hits = PORTS.map((p) => [score(p), p]).filter((x) => x[0] < 9)
@@ -217,25 +238,97 @@ function ports(q) {
       .sort((a, b) => a[0] - b[0] || (b[1].code.startsWith('TR') - a[1].code.startsWith('TR')) || a[1].name.localeCompare(b[1].name));
     hits.push(...fuzz);
   }
-  return hits.slice(0, 12).map(([, { key, ckey, ...p }]) => p);
+  return hits.slice(0, 12).map(([, p]) => clean(p));
 }
-/* ---------- AIS varis yeri metni ("TRIST", "TR IZM", "IZMIR", "GRPIR>TRMER") ---------- */
+/* ---------- AIS varis yeri metni ("TRIST", "TR IZM", "IZMIR", "KHOR FAKKAN", "GRPIR>TRMER") ---------- */
 const BY_CODE = new Map(PORTS.map((p) => [p.code, p]));
-const clean = ({ key, ...p }) => p;
+const clean = ({ code, name, country, lat, lon }) => ({ code, name, country, lat, lon });
+function levBounded(a, b, maxErr) {
+  if (Math.abs(a.length - b.length) > maxErr) return 99;
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    let min = i;
+    for (let j = 1; j <= b.length; j++) {
+      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      if (cur[j] < min) min = cur[j];
+    }
+    if (min > maxErr) return 99;
+    prev = cur;
+  }
+  return prev[b.length];
+}
 function matchPort(text, here) {
-  const t = text.toUpperCase().replace(/İ/g, 'I').replace(/[^A-Z0-9 ]/g, ' ').replace(/\b(PORT|ANCH|ANCHORAGE|ROADS|OPL|OFF)\b/g, ' ').replace(/\s+/g, ' ').trim();
-  if (t.length < 3) return null;
-  const code = t.match(/^([A-Z]{2}) ?([A-Z0-9]{3})$/);
-  if (code && BY_CODE.has(code[1] + code[2])) return clean(BY_CODE.get(code[1] + code[2]));
+  const raw = String(text || '').toUpperCase().replace(/İ/g, 'I').replace(/[^A-Z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (raw.length < 3) return null;
+
+  // 1) Tam veya metin icinde UN/LOCODE ("AEKLF", "AE KLF", "TRIST", "KHOR FAKKAN AEKLF")
+  const exactCode = raw.match(/^([A-Z]{2}) ?([A-Z0-9]{3})$/);
+  if (exactCode && BY_CODE.has(exactCode[1] + exactCode[2])) return clean(BY_CODE.get(exactCode[1] + exactCode[2]));
+  for (const tok of raw.split(' ')) {
+    if (tok.length === 5 && BY_CODE.has(tok)) return clean(BY_CODE.get(tok));
+  }
+
+  const stripped = raw.replace(NOISE_RE, ' ').replace(/\s+/g, ' ').trim();
+  const base = stripped.length >= 3 ? stripped : raw;
+
   // "TR IZMIR" gibi ulke onekli yazimlar
-  const prefixed = t.match(/^([A-Z]{2}) (.{3,})$/);
-  const name = plain(prefixed ? prefixed[2] : t), country = prefixed?.[1];
-  let list = PORTS.filter((p) => p.key === name);
-  if (!list.length && name.length >= 5) list = PORTS.filter((p) => p.key.startsWith(name));
-  if (country && list.some((p) => p.code.startsWith(country))) list = list.filter((p) => p.code.startsWith(country));
-  if (!list.length) return null;
-  const d = (p) => (here ? dist([here.lon, here.lat], [p.lon, p.lat]) : 0); // ayni adli limanlarda yakin olan
-  return clean(list.sort((a, b) => d(a) - d(b))[0]);
+  const prefixed = base.match(/^([A-Z]{2}) (.{3,})$/);
+  const country = prefixed?.[1] && PORTS.some((p) => p.code.startsWith(prefixed[1])) ? prefixed[1] : null;
+  const candidate = country ? prefixed[2] : base;
+
+  const name = plain(candidate);
+  const core = toCore(candidate);
+  const compact = toCompact(name);
+  const coreCompact = toCompact(core);
+  const qWords = toWords(candidate).filter((w) => !STOP_WORDS.has(w));
+
+  if (name.length < 3 || /^(for orders|orders|sea|none|unknown|na|nil|tba|tbd|waiting|drift|drifting|fishing|patrol)$/.test(name)) return null;
+
+  const d = (p) => (here ? dist([here.lon, here.lat], [p.lon, p.lat]) : 0);
+  const pick = (list) => {
+    if (!list.length) return null;
+    const scoped = country && list.some((p) => p.code.startsWith(country)) ? list.filter((p) => p.code.startsWith(country)) : list;
+    return clean(scoped.sort((a, b) => d(a) - d(b))[0]);
+  };
+
+  // 2) Birebir ad, baglacsiz ad (orn. "KHOR FAKKAN" -> "Khor al Fakkan") veya bosluksuz eslesme
+  let hit = pick(PORTS.filter((p) => p.key === name || p.compact === compact));
+  if (hit) return hit;
+  if (core.length >= 4) {
+    hit = pick(PORTS.filter((p) => p.core === core || p.coreCompact === coreCompact));
+    if (hit) return hit;
+  }
+
+  // 3) On ek eslesmesi ("KHOR FAK" veya "FUJAIRAH B")
+  if (name.length >= 5) {
+    hit = pick(PORTS.filter((p) => p.key.startsWith(name) || p.core.startsWith(core) || p.compact.startsWith(compact) || p.coreCompact.startsWith(coreCompact)));
+    if (hit) return hit;
+  }
+
+  // 4) Tum anlamli kelimelerin liman adinda gecmesi (en az 2 kelime, toplam >= 6 harf)
+  if (qWords.length >= 2 && coreCompact.length >= 6) {
+    hit = pick(PORTS.filter((p) => qWords.every((w) => p.words.includes(w))));
+    if (hit) return hit;
+  }
+
+  // 5) Yazim hatasi toleransi (1-2 harf farki, orn. "ROTERDAM", "SINGAPOR", "KHORFAKAN")
+  if (coreCompact.length >= 5) {
+    const maxErr = coreCompact.length <= 6 ? 1 : 2;
+    let bestErr = maxErr + 1;
+    let bestList = [];
+    for (const p of PORTS) {
+      const e = Math.min(
+        levBounded(compact, p.compact, maxErr),
+        levBounded(coreCompact, p.coreCompact, maxErr)
+      );
+      if (e < bestErr) { bestErr = e; bestList = [p]; }
+      else if (e === bestErr && e <= maxErr) bestList.push(p);
+    }
+    if (bestList.length) return pick(bestList);
+  }
+
+  return null;
 }
 function parseDestination(text, here) {
   const parts = String(text || '').split(/\s*(?:<>|->|=>|>+| - |\/| TO )\s*/i).map((x) => x.trim()).filter(Boolean);
