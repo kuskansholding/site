@@ -167,15 +167,57 @@ const defaultClosed = () => Object.keys(GATES).filter((g) => !GATES[g].acik);
 const gateList = () => Object.entries(GATES).map(([id, g]) => ({ id, ad: g.ad, acik: g.acik }));
 
 /* ---------- Liman arama ---------- */
-const plain = (s) => s.replace(/[İIı]/g, 'i').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
-const PORTS = load('limanlar.json').map(([code, name, country, lat, lon]) => ({ code, name, country, lat, lon, key: plain(name) }));
+const plain = (s) => String(s || '')
+  .replace(/İ/g, 'i').replace(/I/g, 'i').replace(/ı/g, 'i')
+  .replace(/Ğ/g, 'g').replace(/ğ/g, 'g')
+  .replace(/Ü/g, 'u').replace(/ü/g, 'u')
+  .replace(/Ş/g, 's').replace(/ş/g, 's')
+  .replace(/Ö/g, 'o').replace(/ö/g, 'o')
+  .replace(/Ç/g, 'c').replace(/ç/g, 'c')
+  .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+  .toLowerCase().trim();
+const PORTS = load('limanlar.json').map(([code, name, country, lat, lon]) => ({ code, name, country, lat, lon, key: plain(name), ckey: plain(code) }));
 function ports(q) {
-  const k = plain(q), code = k.replace(/\s+/g, ''); // kod: "TRIST" ya da "tr ist"
+  const k = plain(q);
   if (k.length < 2) return [];
-  const score = (p) => (p.code.toLowerCase() === code || p.key === k ? 0 : p.key.startsWith(k) ? 1 : p.key.includes(k) ? 2 : code.length >= 3 && p.code.toLowerCase().startsWith(code) ? 3 : 9);
-  return PORTS.map((p) => [score(p), p]).filter((x) => x[0] < 9)
-    .sort((a, b) => a[0] - b[0] || (b[1].code.startsWith('TR') - a[1].code.startsWith('TR')) || a[1].name.localeCompare(b[1].name))
-    .slice(0, 8).map(([, { key, ...p }]) => p);
+  const score = (p) => {
+    if (p.ckey === k || p.key === k) return 0;
+    if (p.ckey.startsWith(k)) return 1;
+    if (p.key.startsWith(k)) return 2;
+    if (p.ckey.includes(k)) return 3;
+    if (p.key.includes(k)) return 4;
+    return 9;
+  };
+  // Yazim hatasi toleransi: Levenshtein mesafesi (isim, ismin on eki ve her kelime icin)
+  const maxErr = k.length <= 3 ? 0 : k.length <= 5 ? 1 : k.length <= 8 ? 2 : 3;
+  const lev = (a, b) => {
+    if (Math.abs(a.length - b.length) > maxErr) return 99;
+    let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+    for (let i = 1; i <= a.length; i++) {
+      const cur = [i];
+      let min = i;
+      for (let j = 1; j <= b.length; j++) {
+        cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+        if (cur[j] < min) min = cur[j];
+      }
+      if (min > maxErr) return 99;
+      prev = cur;
+    }
+    return prev[b.length];
+  };
+  const fuzzy = (p) => {
+    let d = Math.min(lev(k, p.key), lev(k, p.key.slice(0, k.length)));
+    for (const w of p.key.split(/[^a-z0-9]+/)) if (w.length >= 3) d = Math.min(d, lev(k, w));
+    return d;
+  };
+  const hits = PORTS.map((p) => [score(p), p]).filter((x) => x[0] < 9)
+    .sort((a, b) => a[0] - b[0] || (b[1].code.startsWith('TR') - a[1].code.startsWith('TR')) || a[1].name.localeCompare(b[1].name));
+  if (maxErr > 0 && !hits.some((h) => h[1].key === k)) {
+    const fuzz = PORTS.filter((p) => score(p) === 9).map((p) => [5 + fuzzy(p), p]).filter((x) => x[0] <= 5 + maxErr)
+      .sort((a, b) => a[0] - b[0] || (b[1].code.startsWith('TR') - a[1].code.startsWith('TR')) || a[1].name.localeCompare(b[1].name));
+    hits.push(...fuzz);
+  }
+  return hits.slice(0, 12).map(([, { key, ckey, ...p }]) => p);
 }
 /* ---------- AIS varis yeri metni ("TRIST", "TR IZM", "IZMIR", "GRPIR>TRMER") ---------- */
 const BY_CODE = new Map(PORTS.map((p) => [p.code, p]));
