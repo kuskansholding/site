@@ -263,12 +263,15 @@ function createWeatherLayer(map, onTime) {
     ctx.strokeStyle = '#12303a'; ctx.lineWidth = 0.8; ctx.stroke();
   }
 
-  function animate() {
+  let lastFrame = 0;
+  function animate(now = 0) {
     frame = requestAnimationFrame(animate);
+    if (document.hidden || !values.length) return;
+    if (now - lastFrame < 42) return; // ~24 FPS (akici ama dusuk CPU/GPU)
+    lastFrame = now;
     const ctx = flow.getContext('2d'), W = flow.width, H = flow.height;
-    if (!values.length) return;
     ctx.globalCompositeOperation = 'destination-in';
-    ctx.fillStyle = 'rgba(0,0,0,0.92)';
+    ctx.fillStyle = 'rgba(0,0,0,0.88)';
     ctx.fillRect(0, 0, W, H);
     ctx.globalCompositeOperation = 'source-over';
     ctx.strokeStyle = 'rgba(255,255,255,0.85)';
@@ -277,7 +280,7 @@ function createWeatherLayer(map, onTime) {
     for (const p of parts) {
       const c = sample(p.x, p.y);
       if (--p.life < 0 || !c || p.x < 0 || p.y < 0 || p.x > W || p.y > H) { Object.assign(p, spawn()); continue; }
-      const step = isSeaMode(mode) ? 0.25 + Math.min(c.v, 6) * 0.2 : 0.3 + Math.min(c.v, 50) * 0.07;
+      const step = isSeaMode(mode) ? 0.4 + Math.min(c.v, 6) * 0.3 : 0.5 + Math.min(c.v, 50) * 0.11;
       ctx.moveTo(p.x, p.y);
       p.x += c.u * step; p.y += c.w * step;
       ctx.lineTo(p.x, p.y);
@@ -285,8 +288,8 @@ function createWeatherLayer(map, onTime) {
     ctx.stroke();
   }
 
-  const spawn = () => ({ x: Math.random() * flow.width, y: Math.random() * flow.height, life: 30 + Math.random() * 70 });
-  const reset = () => { parts = Array.from({ length: Math.min(2200, (flow.width * flow.height) / 600) }, spawn); };
+  const spawn = () => ({ x: Math.random() * flow.width, y: Math.random() * flow.height, life: 25 + Math.random() * 55 });
+  const reset = () => { parts = Array.from({ length: Math.min(850, Math.round((flow.width * flow.height) / 1400)) }, spawn); };
 
   map.on('movestart zoomstart', () => { clear(); values = []; });
   map.on('moveend', () => { if (!mode) return; clearTimeout(timer); draw(); grid = null; values = []; clear(); timer = setTimeout(() => load().then(reset), 1200); });
