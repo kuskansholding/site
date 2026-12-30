@@ -101,6 +101,8 @@ const normSearch = (s) => String(s || '')
 // Kalici gemi katalogu (SQLite)
 const db = new DatabaseSync(DB_FILE);
 db.exec(`
+  PRAGMA journal_mode = WAL;
+  PRAGMA busy_timeout = 10000;
   CREATE TABLE IF NOT EXISTS vessel_catalog (
     mmsi INTEGER PRIMARY KEY,
     imo INTEGER,
@@ -171,19 +173,113 @@ function saveCatalog(s) {
   } catch { /* katalog yazim hatasi akisi bozmasin */ }
 }
 
-const { spawn } = require('child_process');
+const readline = require('readline');
 
-// Sunucu baslarken katalog bossa vessels.csv'yi arka planda otomatik iceri aktar (Render yeniden basladiginda sifirlanmasin)
-function ensureCatalogSeeded() {
+function parseCsvLine(line) {
+  const out = [];
+  let cur = '', inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') {
+      if (inQuotes && line[i + 1] === '"') { cur += '"'; i++; }
+      else inQuotes = !inQuotes;
+    } else if (ch === ',' && !inQuotes) {
+      out.push(cur.trim());
+      cur = '';
+    } else {
+      cur += ch;
+    }
+  }
+  out.push(cur.trim());
+  return out;
+}
+
+const toCsvNum = (v) => {
+  if (v == null || v === '') return null;
+  const n = Number(String(v).replace(/[^\d.-]/g, ''));
+  return Number.isFinite(n) ? n : null;
+};
+
+const pickCsvCol = (headers, candidates) => {
+  const lower = headers.map((h) => h.toLowerCase().trim());
+  for (const c of candidates) {
+    const i = lower.indexOf(c);
+    if (i !== -1) return i;
+  }
+  return -1;
+};
+
+// Sunucu baslarken katalog eksikse (<50.000) vessels.csv'yi ayni DB baglantisiyla (kilitsiz) yukle
+async function ensureCatalogSeeded() {
   try {
     const cnt = db.prepare('SELECT COUNT(*) AS n FROM vessel_catalog').get()?.n || 0;
     const csvPath = path.join(__dirname, 'vessels.csv');
-    if (cnt < 1000 && fs.existsSync(csvPath)) {
-      console.log(`Katalogda ${cnt} gemi var, vessels.csv arka planda yukleniyor...`);
-      const child = spawn(process.execPath, [path.join(__dirname, 'import-vessels.js'), csvPath], { stdio: 'inherit' });
-      child.on('error', (e) => console.error('Katalog yukleme hatasi:', e.message));
+    if (cnt >= 50000 || !fs.existsSync(csvPath)) {
+      console.log(`Katalog hazir: ${cnt} gemi.`);
+      return;
     }
-  } catch (e) { console.error('Katalog kontrol hatasi:', e.message); }
+    console.log(`Katalogda ${cnt} gemi var, vessels.csv yukleniyor...`);
+    const rl = readline.createInterface({ input: fs.createReadStream(csvPath, { encoding: 'utf8' }), crlfDelay: Infinity });
+    let headers = null, idx = null, batch = [], imported = 0;
+    const flush = () => {
+      if (!batch.length) return;
+      db.exec('BEGIN');
+      try {
+        for (const row of batch) stmtUpsert.run(row);
+        db.exec('COMMIT');
+        imported += batch.length;
+      } catch (e) { db.exec('ROLLBACK'); throw e; }
+      batch = [];
+    };
+    for await (const line of rl) {
+      if (!line.trim()) continue;
+      const cols = parseCsvLine(line);
+      if (!headers) {
+        headers = cols;
+        idx = {
+          mmsi: pickCsvCol(headers, ['mmsi', 'ship_mmsi', 'vessel_mmsi']),
+          imo: pickCsvCol(headers, ['imo', 'ship_imo', 'vessel_imo']),
+          call: pickCsvCol(headers, ['call_sign', 'callsign', 'call']),
+          name: pickCsvCol(headers, ['name', 'ship_name', 'vessel_name', 'shipname']),
+          type: pickCsvCol(headers, ['ais_vessel_type_code', 'type', 'ship_type', 'vessel_type', 'ais_type']),
+          length: pickCsvCol(headers, ['length', 'length_m', 'loa']),
+          beam: pickCsvCol(headers, ['beam', 'beam_m', 'width', 'breadth']),
+          draught: pickCsvCol(headers, ['ship_draught', 'draught', 'draft']),
+          lat: pickCsvCol(headers, ['lat', 'latitude']),
+          lon: pickCsvCol(headers, ['lon', 'lng', 'longitude']),
+        };
+        continue;
+      }
+      const mmsiRaw = idx.mmsi >= 0 ? toCsvNum(cols[idx.mmsi]) : null;
+      const mmsi = mmsiRaw && mmsiRaw >= 100000 && mmsiRaw <= 999999999 ? Math.trunc(mmsiRaw) : null;
+      if (!mmsi) continue;
+      const imoRaw = idx.imo >= 0 ? toCsvNum(cols[idx.imo]) : null;
+      const name = idx.name >= 0 ? String(cols[idx.name] || '').trim() : '';
+      const lat = idx.lat >= 0 ? toCsvNum(cols[idx.lat]) : null;
+      const lon = idx.lon >= 0 ? toCsvNum(cols[idx.lon]) : null;
+      const typeNum = idx.type >= 0 ? toCsvNum(cols[idx.type]) : null;
+      batch.push({
+        mmsi,
+        imo: imoRaw ? Math.trunc(imoRaw) : null,
+        call_sign: idx.call >= 0 ? (cols[idx.call] || '').trim() || null : null,
+        name,
+        name_norm: normSearch(name),
+        type: typeNum != null ? Math.trunc(typeNum) : null,
+        length: idx.length >= 0 ? toCsvNum(cols[idx.length]) : null,
+        beam: idx.beam >= 0 ? toCsvNum(cols[idx.beam]) : null,
+        draught: idx.draught >= 0 ? toCsvNum(cols[idx.draught]) : null,
+        dest: null,
+        eta: null,
+        lat: lat != null && Math.abs(lat) <= 90 ? lat : null,
+        lon: lon != null && Math.abs(lon) <= 180 ? lon : null,
+        seen: 0,
+      });
+      if (batch.length >= 2000) { flush(); await new Promise((r) => setImmediate(r)); }
+    }
+    flush();
+    const after = db.prepare('SELECT COUNT(*) AS n FROM vessel_catalog').get()?.n || 0;
+    console.log(`Katalog tamamlandi: ${after} gemi (eklenen satir: ${imported}).`);
+  } catch (e) { console.error('Katalog yukleme hatasi:', e.message); }
 }
 
 // Ucretsiz ve anahtarsiz Digitraffic Finland acik AIS kaynagi (metadata + canli konum)
@@ -243,9 +339,10 @@ async function syncDigitraffic() {
   } catch (e) { console.warn('Digitraffic senkron atlandi:', e.message); }
 }
 
-ensureCatalogSeeded();
-setTimeout(syncDigitraffic, 5000);
-setInterval(syncDigitraffic, 15 * 60 * 1000);
+ensureCatalogSeeded().then(() => {
+  syncDigitraffic();
+  setInterval(syncDigitraffic, 15 * 60 * 1000);
+});
 
 let apiKey = process.env.AIS_KEY || (fs.existsSync(KEY_FILE) ? fs.readFileSync(KEY_FILE, 'utf8').trim() : '');
 const ships = new Map();
