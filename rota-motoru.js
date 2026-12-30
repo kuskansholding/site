@@ -185,6 +185,39 @@ const toCore = (s) => {
 };
 const toCompact = (s) => s.replace(/[^a-z0-9]/g, '');
 
+// AIS'te sik gecen ama UN/LOCODE listesinde olmayan ozel terminaller ve kisaltmalar
+const EXTRA_PORTS = [
+  ['TREMB', 'EMBA Hunutlu (Yumurtalık)', 'Türkiye', 36.798, 35.875, ['emba', 'hunutlu', 'emba hunutlu', 'yumurtalik', 'sugozu']],
+  ['TRASY', 'Asyaport (Tekirdağ)', 'Türkiye', 40.896, 27.495, ['asyaport', 'barbaros']],
+  ['TRMRP', 'Marport / Ambarlı', 'Türkiye', 40.968, 28.685, ['marport', 'kumport', 'mardas', 'akcansa']],
+  ['TRERD', 'Erdemir (Kdz. Ereğli)', 'Türkiye', 41.276, 31.404, ['erdemir', 'eregli']],
+  ['TRTUP', 'Tüpraş İzmit', 'Türkiye', 40.761, 29.787, ['tupras', 'tupras izmit', 'korfez']],
+  ['TRPTK', 'Petkim / Star (Aliağa)', 'Türkiye', 38.795, 26.925, ['petkim', 'socar', 'star refinery', 'ege gubre', 'nemport', 'tce ege']],
+  ['TRICD', 'İçdaş (Biga / Çanakkale)', 'Türkiye', 40.448, 27.145, ['icdas', 'degirmencik']],
+  ['TRMMK', 'MMK / Dörtyol', 'Türkiye', 36.826, 36.178, ['mmk', 'dortyol', 'limak', 'limakport', 'assan', 'ekinciler', 'yazici']],
+  ['TRSAF', 'Safiport (Derince)', 'Türkiye', 40.751, 29.832, ['safi', 'safiport', 'dp world', 'dpworld', 'poliport', 'colakoglu', 'diler']],
+  ['TRGMP', 'Gemport / Borusan (Gemlik)', 'Türkiye', 40.427, 29.138, ['gemport', 'borusan', 'rodaport']],
+  ['TRMIP', 'Mersin (MIP)', 'Türkiye', 36.795, 34.642, ['mip', 'mersin mip', 'mer']],
+  ['TRIST', 'İstanbul', 'Türkiye', 41.008, 28.978, ['ist', 'bosphorus', 'bosporus', 'istanbul bogazi']],
+  ['TRCKZ', 'Çanakkale', 'Türkiye', 40.155, 26.414, ['dardanelles', 'canakkale']],
+  ['EGSUZ', 'Suez', 'Egypt', 29.935, 32.558, ['suez', 'suez canal', 'suez anch', 'suzc']],
+  ['EGPSD', 'Port Said', 'Egypt', 31.265, 32.302, ['psd', 'port said']],
+  ['AEKLF', 'Khor al Fakkan', 'United Arab Emirates', 25.333, 56.35, ['klf', 'khor fakkan', 'khorfakkan']],
+  ['AEFJR', 'Al Fujayrah', 'United Arab Emirates', 25.117, 56.333, ['fjr', 'fujairah', 'fujairah opl']],
+  ['AEJEA', 'Jebel Ali', 'United Arab Emirates', 25.0, 55.05, ['jea', 'jebel ali']],
+  ['SGSIN', 'Singapore', 'Singapore', 1.264, 103.822, ['sin', 'spores', 'singapore']],
+  ['NLRTM', 'Rotterdam', 'Netherlands', 51.922, 4.479, ['rtm', 'rotterdam']],
+  ['GRPIR', 'Piraeus', 'Greece', 37.942, 23.646, ['pir', 'piraeus', 'pira']],
+];
+const ALIAS_MAP = new Map();
+for (const [code, name, country, lat, lon, aliases] of EXTRA_PORTS) {
+  const entry = { code, name, country, lat, lon };
+  for (const a of aliases) {
+    ALIAS_MAP.set(plain(a), entry);
+    ALIAS_MAP.set(toCompact(plain(a)), entry);
+  }
+}
+
 const PORTS = load('limanlar.json').map(([code, name, country, lat, lon]) => {
   const key = plain(name);
   const core = toCore(name);
@@ -285,6 +318,12 @@ function matchPort(text, here) {
 
   if (name.length < 3 || /^(for orders|orders|sea|none|unknown|na|nil|tba|tbd|waiting|drift|drifting|fishing|patrol)$/.test(name)) return null;
 
+  // 1.5) Ozel terminal ve AIS kisaltma sozlugu (EMBA, ASYAPORT, TUPRAS, SUEZ, SIN vb.)
+  if (ALIAS_MAP.has(name)) return ALIAS_MAP.get(name);
+  if (ALIAS_MAP.has(compact)) return ALIAS_MAP.get(compact);
+  if (ALIAS_MAP.has(core)) return ALIAS_MAP.get(core);
+  if (ALIAS_MAP.has(coreCompact)) return ALIAS_MAP.get(coreCompact);
+
   const d = (p) => (here ? dist([here.lon, here.lat], [p.lon, p.lat]) : 0);
   const pick = (list) => {
     if (!list.length) return null;
@@ -343,4 +382,14 @@ function nearestPort(p, maxNm) {
   }
   return best && clean(best);
 }
-module.exports = { route, ports, gateList, defaultClosed, dist, parseDestination, nearestPort };
+function nearestSeaDist(p) {
+  let best = Infinity;
+  const pt = [wrap(p.lon), p.lat];
+  for (let i = 0; i < nodes.length; i++) {
+    if (!main[i]) continue;
+    const d = dist(pt, nodes[i]);
+    if (d < best) best = d;
+  }
+  return best;
+}
+module.exports = { route, ports, gateList, defaultClosed, dist, parseDestination, nearestPort, nearestSeaDist };
