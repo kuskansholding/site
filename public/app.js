@@ -716,10 +716,6 @@ const moveTime = () => {
   const t = sliderTime();
   $('wxtime').textContent = when(t);
   localWx?.setTime?.(t);
-  if (mode === 'wave') {
-    clearTimeout(waveFetchTimer);
-    waveFetchTimer = setTimeout(refreshWaveGrid, 800);
-  }
 };
 $('wxhour').oninput = moveTime;
 $('play').onclick = () => {
@@ -786,7 +782,7 @@ $('speed').oninput = () => { invalidate(); renderTotals(); };
 $('depart').oninput = invalidate;
 
 async function rowsFor(route, speed, start) {
-  const sm = samples(route, Math.max(5, routeLength(route) / 70));
+  const sm = samples(route, Math.max(15, routeLength(route) / 24));
   const w = await weather(sm.list);
   return { total: sm.total, rows: sm.list.map((p, i) => { const t = start + (p.nm / speed) * HOUR; return { ...p, t, ...atTime(w[i], t) }; }) };
 }
@@ -952,10 +948,6 @@ renderSaved();
   map.on('zoomend', drawShips);
   map.on('moveend', () => {
     loadShips();
-    if (mode === 'wave') {
-      clearTimeout(waveFetchTimer);
-      waveFetchTimer = setTimeout(refreshWaveGrid, 800);
-    }
   });
   map.on('mousemove', (e) => ($('coords').textContent = `${e.latlng.lat.toFixed(4)}, ${e.latlng.wrap().lng.toFixed(4)}`));
   map.on('click', async (e) => {
