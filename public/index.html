@@ -1,3 +1,8 @@
+Analyzed index.html:L1-158
+
+Buyur kanka, son güncel [index.html](file:///C:/Users/YASİN/Desktop/degisen-dosyalar/public/index.html) dosyasının tam kodu:
+
+```html
 <!DOCTYPE html>
 <html lang="tr">
 <head>
@@ -138,11 +143,11 @@
 <script>
   (function () {
     const saved = localStorage.getItem('rotadalga_theme');
-    if (saved === 'light') document.body.classList.add('theme-light');
+    if (saved === 'dark') document.body.classList.add('theme-dark');
     const btn = document.getElementById('themebtn');
     if (btn) btn.addEventListener('click', () => {
-      const light = document.body.classList.toggle('theme-light');
-      localStorage.setItem('rotadalga_theme', light ? 'light' : 'dark');
+      const dark = document.body.classList.toggle('theme-dark');
+      localStorage.setItem('rotadalga_theme', dark ? 'dark' : 'light');
     });
   })();
 </script>
@@ -156,3 +161,4 @@
 <script src="iz.js"></script>
 </body>
 </html>
+```
