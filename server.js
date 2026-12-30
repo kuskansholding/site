@@ -121,6 +121,7 @@ db.exec(`
   );
   CREATE INDEX IF NOT EXISTS idx_vessel_name_norm ON vessel_catalog(name_norm);
   CREATE INDEX IF NOT EXISTS idx_vessel_imo ON vessel_catalog(imo);
+  CREATE INDEX IF NOT EXISTS idx_vessel_call_sign ON vessel_catalog(call_sign);
 `);
 const stmtUpsert = db.prepare(`
   INSERT INTO vessel_catalog (
@@ -145,10 +146,65 @@ const stmtFindCatalog = db.prepare(`
   SELECT mmsi, imo, call_sign AS call, name, type, length, beam, draught, dest, eta, lat, lon, seen
   FROM vessel_catalog
   WHERE (@exact_num IS NOT NULL AND (mmsi = @exact_num OR imo = @exact_num))
+     OR (@exact_call != '' AND UPPER(call_sign) = @exact_call)
      OR (@like_q != '' AND name_norm LIKE @like_q)
-  ORDER BY seen DESC
+  ORDER BY
+    CASE
+      WHEN @exact_num IS NOT NULL AND (mmsi = @exact_num OR imo = @exact_num) THEN 0
+      WHEN @exact_call != '' AND UPPER(call_sign) = @exact_call THEN 0
+      WHEN name_norm = @exact_q THEN 1
+      WHEN name_norm LIKE @prefix_q THEN 2
+      ELSE 3
+    END,
+    seen DESC,
+    LENGTH(name) ASC
   LIMIT @limit
 `);
+
+async function fetchSingleShip(mmsiStr) {
+  const mmsi = String(mmsiStr || '').replace(/\D/g, '');
+  if (!/^\d{5,9}$/.test(mmsi)) return null;
+  const headers = { 'User-Agent': 'RotaDalga/2.0' };
+  if (apiKey) headers.Authorization = 'Bearer ' + apiKey;
+  try {
+    const r = await fetch(`${REST_URL}/${mmsi.padStart(9, '0')}`, { headers, signal: AbortSignal.timeout(8000) });
+    if (!r.ok) return null;
+    const f = await r.json();
+    const p = f.properties || {}, c = f.geometry?.coordinates;
+    const id = Number(p.mmsi ?? f.id ?? mmsi);
+    const old = ships.get(id) || { mmsi: id };
+    const seen = typeof p.seen === 'number'
+      ? (p.seen > 1e12 ? p.seen : p.seen * 1000)
+      : Date.parse(p.last_seen || p.seen || '') || Date.now();
+    const next = {
+      ...old,
+      mmsi: id,
+      imo: p.imo ? Number(p.imo) : old.imo,
+      call: (p.callsign || p.call_sign || old.call || '').trim() || undefined,
+      name: (p.name || old.name || '').trim(),
+      flag: (p.flag || old.flag || '').trim() || undefined,
+      type: typeof p.type === 'number' ? p.type : old.type,
+      length: p.length ?? old.length,
+      beam: p.beam ?? old.beam,
+      draught: p.draught ?? old.draught,
+      dest: String(p.destination || old.dest || '').replace(/@+/g, '').trim() || undefined,
+      eta: p.eta || old.eta || undefined,
+      sog: p.sog != null && p.sog < 102.3 ? p.sog : old.sog,
+      cog: p.cog != null && p.cog < 360 ? p.cog : old.cog,
+      hdg: p.heading != null && p.heading < 360 ? p.heading : old.hdg,
+      nav: p.nav_status ?? old.nav,
+      lon: Array.isArray(c) ? c[0] : old.lon,
+      lat: Array.isArray(c) ? c[1] : old.lat,
+      seen,
+      t: Date.now(),
+    };
+    if (next.lat != null && next.lon != null) ships.set(id, next);
+    saveCatalog(next);
+    return { ...next, source: 'live', age: Math.round((Date.now() - seen) / 1000) };
+  } catch {
+    return null;
+  }
+}
 
 function saveCatalog(s) {
   if (!s?.mmsi) return;
@@ -499,57 +555,40 @@ http.createServer((req, res) => {
   if (url.pathname === '/api/ship') {
     const mmsi = String(url.searchParams.get('mmsi') || '').replace(/\D/g, '');
     if (!/^\d{5,9}$/.test(mmsi)) return json(res, 400, { error: 'Geçersiz MMSI' });
-    const headers = { 'User-Agent': 'RotaDalga/2.0' };
-    if (apiKey) headers.Authorization = 'Bearer ' + apiKey;
-    fetch(`${REST_URL}/${mmsi.padStart(9, '0')}`, { headers, signal: AbortSignal.timeout(12000) })
-      .then(async (r) => {
-        if (!r.ok) return json(res, 200, { ship: null, status: r.status });
-        const f = await r.json();
-        const p = f.properties || {}, c = f.geometry?.coordinates;
-        const id = Number(p.mmsi ?? f.id ?? mmsi);
-        const old = ships.get(id) || { mmsi: id };
-        const seen = typeof p.seen === 'number'
-          ? (p.seen > 1e12 ? p.seen : p.seen * 1000)
-          : Date.parse(p.last_seen || p.seen || '') || Date.now();
-        const next = {
-          ...old,
-          mmsi: id,
-          imo: p.imo ? Number(p.imo) : old.imo,
-          call: (p.callsign || p.call_sign || old.call || '').trim() || undefined,
-          name: (p.name || old.name || '').trim(),
-          flag: (p.flag || old.flag || '').trim() || undefined,
-          type: typeof p.type === 'number' ? p.type : old.type,
-          length: p.length ?? old.length,
-          beam: p.beam ?? old.beam,
-          draught: p.draught ?? old.draught,
-          dest: String(p.destination || old.dest || '').replace(/@+/g, '').trim() || undefined,
-          eta: p.eta || old.eta || undefined,
-          sog: p.sog != null && p.sog < 102.3 ? p.sog : old.sog,
-          cog: p.cog != null && p.cog < 360 ? p.cog : old.cog,
-          hdg: p.heading != null && p.heading < 360 ? p.heading : old.hdg,
-          nav: p.nav_status ?? old.nav,
-          lon: Array.isArray(c) ? c[0] : old.lon,
-          lat: Array.isArray(c) ? c[1] : old.lat,
-          seen,
-          t: Date.now(),
-        };
-        if (next.lat != null && next.lon != null) ships.set(id, next);
-        saveCatalog(next);
-        return json(res, 200, { ship: { ...next, source: 'live', age: Math.round((Date.now() - seen) / 1000) } });
-      })
+    fetchSingleShip(mmsi)
+      .then((ship) => json(res, 200, { ship }))
       .catch(() => json(res, 200, { ship: null }));
     return;
   }
   if (url.pathname === '/api/find') {
     const raw = (url.searchParams.get('q') || '').trim();
     const q = normSearch(raw);
+    const upperCall = /^[A-Za-z0-9]{3,8}$/.test(raw) ? raw.toUpperCase() : '';
+    const exactNum = /^\d{5,9}$/.test(raw) ? Number(raw) : null;
     const now = Date.now();
-    const liveHit = q ? [...ships.values()].filter((v) => v.t && (String(v.mmsi) === raw || String(v.imo || '') === raw || normSearch(v.name).includes(q))).slice(0, 10) : [];
+    const rankLive = (v) => {
+      if (exactNum && (Number(v.mmsi) === exactNum || Number(v.imo) === exactNum)) return 0;
+      if (upperCall && String(v.call || '').toUpperCase() === upperCall) return 0;
+      const n = normSearch(v.name);
+      if (n === q) return 1;
+      if (n.startsWith(q)) return 2;
+      return 3;
+    };
+    const liveHit = q ? [...ships.values()]
+      .filter((v) => v.t && (
+        (exactNum && (Number(v.mmsi) === exactNum || Number(v.imo) === exactNum)) ||
+        (upperCall && String(v.call || '').toUpperCase() === upperCall) ||
+        normSearch(v.name).includes(q)
+      ))
+      .sort((a, b) => rankLive(a) - rankLive(b) || (b.seen || 0) - (a.seen || 0))
+      .slice(0, 10) : [];
     const seenMmsi = new Set(liveHit.map((v) => Number(v.mmsi)));
     const need = Math.max(0, 10 - liveHit.length);
-    const exactNum = /^\d{5,9}$/.test(raw) ? Number(raw) : null;
     const catHit = q && need ? stmtFindCatalog.all({
       exact_num: exactNum,
+      exact_call: upperCall,
+      exact_q: q,
+      prefix_q: q ? `${q}%` : '',
       like_q: q ? `%${q}%` : '',
       limit: need + liveHit.length,
     }).filter((r) => !seenMmsi.has(Number(r.mmsi))).slice(0, need) : [];
@@ -557,6 +596,13 @@ http.createServer((req, res) => {
       ...liveHit.map((v) => ({ ...v, source: 'live', age: Math.round((now - (v.seen || v.t)) / 1000) })),
       ...catHit.map((r) => ({ ...r, source: 'catalog', age: r.seen ? Math.round((now - r.seen) / 1000) : null })),
     ];
+    // 9 haneli MMSI yazildiysa ve katalogda/canlida yoksa aninda Open Waters'tan cek
+    if (/^\d{9}$/.test(raw) && !merged.some((x) => Number(x.mmsi) === Number(raw))) {
+      fetchSingleShip(raw)
+        .then((ship) => json(res, 200, { ships: ship ? [ship, ...merged] : merged }))
+        .catch(() => json(res, 200, { ships: merged }));
+      return;
+    }
     return json(res, 200, { ships: merged });
   }
   if (!PUBLIC && url.pathname === '/api/key' && req.method === 'POST') {
