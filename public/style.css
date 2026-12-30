@@ -302,6 +302,13 @@ body.theme-dark .ico-moon { display: none; }
   border-color: rgba(5, 150, 105, 0.35);
 }
 
+.res-badge.port {
+  background: rgba(2, 132, 199, 0.11);
+  color: var(--accent-2);
+  border-color: rgba(2, 132, 199, 0.3);
+}
+body.theme-dark .res-badge.port { color: #38bdf8; }
+
 .res-sub {
   margin-top: 2px;
   font-size: 11.5px;
