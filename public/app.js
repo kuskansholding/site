@@ -516,27 +516,16 @@ function applyModeLayer(nextMode) {
     return;
   }
 
-  if (nextMode === 'wind' || nextMode === 'gust') {
-    toggleLayer(vfBaseLayer, false);
-    toggleLayer(vfSeamarkLayer, false);
-    toggleLayer(waveHeatLayer, false);
-    wxLayer?.setMode?.('');
-    setWindyWindVisible(true);
-    if (windyStore) {
-      try { windyStore.set('overlay', 'wind'); } catch {}
-    }
-    return;
-  }
-
-  if (nextMode === 'wave') {
+  // Rüzgar, ani rüzgar ve dalga: hepsi Open-Meteo verisiyle (weather.js). Windy sadece harita arayüzü.
+  if (nextMode === 'wind' || nextMode === 'gust' || nextMode === 'wave') {
     setWindyWindVisible(false);
     toggleLayer(vfBaseLayer, true);
     toggleLayer(vfSeamarkLayer, showSeamarks);
     if (wxLayer?.setMode) {
       toggleLayer(waveHeatLayer, false);
-      wxLayer.setMode('wave');
+      wxLayer.setMode(nextMode);
       wxLayer.setTime?.(sliderTime());
-    } else {
+    } else if (nextMode === 'wave') {
       toggleLayer(waveHeatLayer, true);
       clearTimeout(waveFetchTimer);
       waveFetchTimer = setTimeout(refreshWaveGrid, 150);
@@ -568,7 +557,6 @@ const moveTime = () => {
     clearTimeout(waveFetchTimer);
     waveFetchTimer = setTimeout(refreshWaveGrid, 800);
   }
-  if (windyStore) { try { windyStore.set('timestamp', t); } catch {} }
 };
 $('wxhour').oninput = moveTime;
 $('play').onclick = () => {
@@ -771,7 +759,6 @@ for (const id of ['maxwave', 'maxwind', 'maxgust']) $(id).oninput = () => { rend
 $('tss').onchange = (e) => tss?.toggle(e.target.checked);
 $('seamarks').onchange = (e) => {
   if (!seamarks) return;
-  if (mode === 'wind' || mode === 'gust') return;
   e.target.checked ? seamarks.addTo(map) : map.removeLayer(seamarks);
 };
 const d0 = new Date(Date.now() + HOUR); d0.setMinutes(0, 0, 0);
