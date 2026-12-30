@@ -118,10 +118,10 @@ const stmtUpsert = db.prepare(`
         imo: pickCol(headers, ['imo', 'ship_imo', 'vessel_imo']),
         call: pickCol(headers, ['call_sign', 'callsign', 'call']),
         name: pickCol(headers, ['name', 'ship_name', 'vessel_name', 'shipname']),
-        type: pickCol(headers, ['type', 'ship_type', 'vessel_type', 'ais_type']),
+        type: pickCol(headers, ['ais_vessel_type_code', 'type', 'ship_type', 'vessel_type', 'ais_type']),
         length: pickCol(headers, ['length', 'length_m', 'loa']),
-        beam: pickCol(headers, ['beam', 'width', 'breadth', 'beam_m']),
-        draught: pickCol(headers, ['draught', 'draft']),
+        beam: pickCol(headers, ['beam', 'beam_m', 'width', 'breadth']),
+        draught: pickCol(headers, ['ship_draught', 'draught', 'draft']),
         lat: pickCol(headers, ['lat', 'latitude']),
         lon: pickCol(headers, ['lon', 'lng', 'longitude']),
       };
