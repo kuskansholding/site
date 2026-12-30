@@ -919,6 +919,7 @@ td:first-child, th:first-child {
 tbody tr { cursor: pointer; transition: background 0.14s ease; }
 tbody tr:last-child td { border-bottom: 0; }
 tbody tr:hover { background: var(--bg-hover); }
+tbody tr.day-active { background: rgba(14, 165, 233, 0.18); box-shadow: inset 3px 0 0 var(--accent-2); }
 
 .item {
   display: flex;
