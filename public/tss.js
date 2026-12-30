@@ -22,6 +22,7 @@ function createTssLayer(map, onNote) {
     precautionary_area:   { label: 'Dikkat bölgesi',   color: '#db2777', weight: 1.6, opacity: 0.38, fillOpacity: 0.05, dashArray: '8 5' },
   };
 
+  const MIN_ZOOM = 9; // VesselFinder benzeri: sadece yeterince yakinlasinca goster
   const done = new Set();
   const seen = new Set();
   const inflight = new Map();
@@ -249,6 +250,21 @@ function createTssLayer(map, onNote) {
     };
   }
 
+  function syncVisibility() {
+    const show = enabled && map.getZoom() >= MIN_ZOOM;
+    if (show) {
+      if (!map.hasLayer(layer)) layer.addTo(map);
+      if (showArrows) {
+        if (!map.hasLayer(arrowLayer)) arrowLayer.addTo(map);
+      } else if (map.hasLayer(arrowLayer)) {
+        map.removeLayer(arrowLayer);
+      }
+    } else {
+      if (map.hasLayer(layer)) map.removeLayer(layer);
+      if (map.hasLayer(arrowLayer)) map.removeLayer(arrowLayer);
+    }
+  }
+
   function updateHudStatus(msg) {
     if (!hudEl) return;
     const st = hudEl.querySelector('.tss-st');
@@ -257,8 +273,8 @@ function createTssLayer(map, onNote) {
       st.textContent = 'Kapalı';
       return;
     }
-    if (map.getZoom() < 8) {
-      st.textContent = 'Yakınlaş (z≥8)';
+    if (map.getZoom() < MIN_ZOOM) {
+      st.textContent = `Yakınlaş (z≥${MIN_ZOOM})`;
       return;
     }
     st.textContent = msg || `${seen.size} şerit`;
@@ -266,12 +282,13 @@ function createTssLayer(map, onNote) {
 
   async function load() {
     ensureHud();
+    syncVisibility();
     if (!enabled) {
       updateHudStatus('Kapalı');
       return;
     }
-    if (map.getZoom() < 8) {
-      updateHudStatus('Yakınlaş (z≥8)');
+    if (map.getZoom() < MIN_ZOOM) {
+      updateHudStatus(`Yakınlaş (z≥${MIN_ZOOM})`);
       return;
     }
 
@@ -330,6 +347,7 @@ function createTssLayer(map, onNote) {
     moveTimer = setTimeout(load, 650);
   };
 
+  map.on('zoomend', () => { syncVisibility(); updateHudStatus(); });
   map.on('moveend', onMoveEnd);
   load();
 
@@ -337,13 +355,10 @@ function createTssLayer(map, onNote) {
     toggle(v) {
       enabled = !!v;
       ensureHud();
+      syncVisibility();
       if (enabled) {
-        if (!map.hasLayer(layer)) layer.addTo(map);
-        if (showArrows && !map.hasLayer(arrowLayer)) arrowLayer.addTo(map);
         load();
       } else {
-        if (map.hasLayer(layer)) map.removeLayer(layer);
-        if (map.hasLayer(arrowLayer)) map.removeLayer(arrowLayer);
         updateHudStatus('Kapalı');
       }
     },
@@ -353,11 +368,7 @@ function createTssLayer(map, onNote) {
         const btn = hudEl.querySelector('.tss-arr-btn');
         if (btn) btn.textContent = `Oklar: ${showArrows ? 'Açık' : 'Kapalı'}`;
       }
-      if (enabled && showArrows) {
-        if (!map.hasLayer(arrowLayer)) arrowLayer.addTo(map);
-      } else if (map.hasLayer(arrowLayer)) {
-        map.removeLayer(arrowLayer);
-      }
+      syncVisibility();
     },
     clearCache() {
       done.clear();
