@@ -816,8 +816,8 @@ $('compare').onclick = async () => {
   try {
     for (const o of options) Object.assign(o, await rowsFor(o.route, i.speed, i.start));
     if (mine !== run) return;
-    $('compareout').innerHTML = '<h3>Karşılaştırma</h3><table><thead><tr><th>Seçenek</th><th>Mil</th><th>Dalga</th><th>Rüzgar</th><th>Hamle</th></tr></thead><tbody>' +
-      options.map((o) => `<tr class="${worst(o.rows)}"><td>${o.name}</td><td>${o.total.toFixed(1)}</td><td>${num(maxOf(o.rows, 'wave'), 1)}</td><td>${num(maxOf(o.rows, 'wind'))}</td><td>${num(maxOf(o.rows, 'gust'))}</td></tr>`).join('') +
+    $('compareout').innerHTML = '<h3>Karşılaştırma</h3><table><thead><tr><th>Seçenek</th><th>Mil</th><th>Dalga</th><th>Ö.Dalga</th><th>Rüzgar</th><th>Ani R.</th></tr></thead><tbody>' +
+      options.map((o) => `<tr class="${worst(o.rows)}"><td>${o.name}</td><td>${o.total.toFixed(0)}</td><td>${num(maxOf(o.rows, 'wave'), 1)}</td><td>${num(maxOf(o.rows, 'swell'), 1)}</td><td>${num(maxOf(o.rows, 'wind'))}</td><td>${num(maxOf(o.rows, 'gust'))}</td></tr>`).join('') +
       '</tbody></table><p class="hint">En yüksek değerler. Satıra tıkla: o rotayı göster. Kaydırılan rotanın karaya ve sığlığa girip girmediğini haritada kontrol et. Yakın mesafede tahmin farkı çok küçük çıkabilir.</p>';
     [...$('compareout').querySelectorAll('tbody tr')].forEach((tr, k) => (tr.onclick = () => {
       last = { rows: options[k].rows, total: options[k].total, speed: i.speed, alt: k ? options[k].route : null };
@@ -841,8 +841,8 @@ function renderWeather() {
   const days = new Map();
   for (const r of rows) { const k = dayName(r.t); if (!days.has(k)) days.set(k, []); days.get(k).push(r); }
   const dayEntries = [...days];
-  $('daily').innerHTML = '<h3>Gün gün</h3><table><thead><tr><th>Gün</th><th>Mil</th><th>Dalga</th><th>Rüzgar</th><th>Hamle</th></tr></thead><tbody>' +
-    dayEntries.map(([d, r]) => `<tr class="${worst(r)}" title="Haritada bu günü göster"><td>${d}</td><td>${num(r[0].nm)}–${num(r.at(-1).nm)}</td><td>${num(maxOf(r, 'wave'), 1)}</td><td>${num(maxOf(r, 'wind'))}</td><td>${num(maxOf(r, 'gust'))}</td></tr>`).join('') + '</tbody></table>';
+  $('daily').innerHTML = '<h3>Gün gün</h3><table><thead><tr><th>Gün</th><th>Mil</th><th>Dalga</th><th>Ö.Dalga</th><th>Rüzgar</th><th>Ani R.</th></tr></thead><tbody>' +
+    dayEntries.map(([d, r]) => `<tr class="${worst(r)}" title="Haritada bu günü göster"><td>${d}</td><td>${num(r[0].nm)}–${num(r.at(-1).nm)}</td><td>${num(maxOf(r, 'wave'), 1)}</td><td>${num(maxOf(r, 'swell'), 1)}</td><td>${num(maxOf(r, 'wind'))}</td><td>${num(maxOf(r, 'gust'))}</td></tr>`).join('') + '</tbody></table>';
   [...$('daily').querySelectorAll('tbody tr')].forEach((tr, i) => (tr.onclick = () => {
     $('daily').querySelectorAll('tbody tr').forEach((x) => x.classList.remove('day-active'));
     tr.classList.add('day-active');
@@ -863,8 +863,8 @@ function renderWeather() {
     const mid = dayRows[Math.floor(dayRows.length / 2)];
     mid?.marker?.openPopup();
   }));
-  $('table').innerHTML = '<h3>Nokta nokta</h3><table><thead><tr><th>Saat</th><th>Mil</th><th>Dalga m</th><th>Rüzgar</th><th>Hamle</th></tr></thead><tbody>' +
-    rows.map((r) => `<tr class="${level(r)}"><td>${when(r.t)}</td><td>${num(r.nm)}</td><td>${num(r.wave, 1)} ${arrow(r.wdir)}</td><td>${num(r.wind)} ${arrow(r.dir)}</td><td>${num(r.gust)}</td></tr>`).join('') + '</tbody></table>';
+  $('table').innerHTML = '<h3>Nokta nokta</h3><table><thead><tr><th>Saat</th><th>Mil</th><th>Dalga</th><th>Ö.Dalga</th><th>Rüzgar</th><th>Ani R.</th></tr></thead><tbody>' +
+    rows.map((r) => `<tr class="${level(r)}"><td>${when(r.t)}</td><td>${num(r.nm)}</td><td>${num(r.wave, 1)} ${arrow(r.wdir)}</td><td>${num(r.swell, 1)} ${arrow(r.sdir)}</td><td>${num(r.wind)} ${arrow(r.dir)}</td><td>${num(r.gust)}</td></tr>`).join('') + '</tbody></table>';
   [...$('table').querySelectorAll('tbody tr')].forEach((tr, i) => (tr.onclick = () => { map.panTo(rows[i]); rows[i].marker.openPopup(); }));
 }
 
@@ -929,10 +929,10 @@ function renderPort() {
   for (const r of rows) { const k = dayName(r.t); if (!days.has(k)) days.set(k, []); days.get(k).push(r); }
   const anchored = near?.filter((s) => s.nav === 1 || s.nav === 5 || (s.sog != null && s.sog < 0.5)) || [];
   const state = level(rows[0]);
-  $('portout').innerHTML = `<p>${p.lat.toFixed(4)}, ${p.lon.toFixed(4)}<br>Şu an: <span class="big ${state}">${LABELS[state]}</span><br>Dalga ${num(rows[0].wave, 1)} m · rüzgar ${num(rows[0].wind)} kn · hamle ${num(rows[0].gust)} kn</p>` +
+  $('portout').innerHTML = `<p>${p.lat.toFixed(4)}, ${p.lon.toFixed(4)}<br>Şu an: <span class="big ${state}">${LABELS[state]}</span><br>Dalga ${num(rows[0].wave, 1)} m · ölü dalga ${num(rows[0].swell, 1)} m · rüzgar ${num(rows[0].wind)} kn · ani rüzgar ${num(rows[0].gust)} kn</p>` +
     '<h3>Sınırların altında kalan saatler</h3>' + (good.map((x) => `<div class="ok">${when(x.start)} → ${when(x.end + HOUR)}</div>`).join('') || '<div class="bad">4 gün içinde uygun aralık görünmüyor (veya veri yok).</div>') +
-    '<h3>Gün gün</h3><table><tr><th>Gün</th><th>Dalga</th><th>Rüzgar</th><th>Hamle</th></tr>' +
-    [...days].slice(0, 4).map(([d, r]) => `<tr class="${worst(r)}"><td>${d}</td><td>${num(maxOf(r, 'wave'), 1)}</td><td>${num(maxOf(r, 'wind'))}</td><td>${num(maxOf(r, 'gust'))}</td></tr>`).join('') + '</table>' +
+    '<h3>Gün gün</h3><table><thead><tr><th>Gün</th><th>Dalga</th><th>Ö.Dalga</th><th>Rüzgar</th><th>Ani R.</th></tr></thead><tbody>' +
+    [...days].slice(0, 4).map(([d, r]) => `<tr class="${worst(r)}"><td>${d}</td><td>${num(maxOf(r, 'wave'), 1)}</td><td>${num(maxOf(r, 'swell'), 1)}</td><td>${num(maxOf(r, 'wind'))}</td><td>${num(maxOf(r, 'gust'))}</td></tr>`).join('') + '</tbody></table>' +
     `<h3>5 mil içinde demirde / bağlı gemiler${near ? ` (${anchored.length})` : ''}</h3>` +
     (near == null ? '<p class="hint">Gemiler aranıyor…</p>' : anchored.map((s, i) => `<div class="item" data-i="${i}"><b>${esc(s.name || s.mmsi)}</b><span class="hint">${esc(NAV[s.nav] || 'duruyor')} · ${legInfo(p, s).dist.toFixed(1)} mil</span></div>`).join('') || '<p class="hint">AIS verisinde görünen yok. Bu, orada gemi olmadığı anlamına gelmez.</p>') +
     '<p class="hint">Liman içi ve kıyıda tahmin yanılabilir. Yanaşma kararı kılavuz ve liman otoritesinindir.</p>';
