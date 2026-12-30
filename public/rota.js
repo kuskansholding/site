@@ -27,10 +27,6 @@ function renderStops() {
         let list = [];
         try {
           list = (await (await fetch('/api/ports?q=' + encodeURIComponent(q))).json()).ports.map((p) => ({ name: p.name, info: `${p.country} · ${p.code}`, lat: p.lat, lon: p.lon }));
-          if (list.length < 3 && q.length > 2) { // listede olmayan yerler
-            const g = await (await fetch('https://geocoding-api.open-meteo.com/v1/search?count=4&language=tr&name=' + encodeURIComponent(q))).json();
-            list.push(...(g.results || []).map((r) => ({ name: r.name, info: `${r.country || ''} · yer`, lat: r.latitude, lon: r.longitude })));
-          }
         } catch { /* arama servisi yoksa bos liste */ }
         if (mine !== seq) return;
         items = list; sel = 0; show();

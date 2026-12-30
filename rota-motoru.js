@@ -170,9 +170,9 @@ const gateList = () => Object.entries(GATES).map(([id, g]) => ({ id, ad: g.ad, a
 const plain = (s) => s.replace(/[İIı]/g, 'i').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
 const PORTS = load('limanlar.json').map(([code, name, country, lat, lon]) => ({ code, name, country, lat, lon, key: plain(name) }));
 function ports(q) {
-  const k = plain(q);
+  const k = plain(q), code = k.replace(/\s+/g, ''); // kod: "TRIST" ya da "tr ist"
   if (k.length < 2) return [];
-  const score = (p) => (p.code.toLowerCase() === k || p.key === k ? 0 : p.key.startsWith(k) ? 1 : p.key.includes(k) ? 2 : 9);
+  const score = (p) => (p.code.toLowerCase() === code || p.key === k ? 0 : p.key.startsWith(k) ? 1 : p.key.includes(k) ? 2 : code.length >= 3 && p.code.toLowerCase().startsWith(code) ? 3 : 9);
   return PORTS.map((p) => [score(p), p]).filter((x) => x[0] < 9)
     .sort((a, b) => a[0] - b[0] || (b[1].code.startsWith('TR') - a[1].code.startsWith('TR')) || a[1].name.localeCompare(b[1].name))
     .slice(0, 8).map(([, { key, ...p }]) => p);
