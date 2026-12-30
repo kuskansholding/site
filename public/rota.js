@@ -20,7 +20,9 @@ function renderStops() {
     };
     input.oninput = () => {
       clearTimeout(timer);
+      const hadStop = !!stops[i];
       stops[i] = null;
+      if (hadStop) compute();
       const q = input.value.trim(), mine = ++seq;
       if (q.length < 2) { sug.hidden = true; return; }
       timer = setTimeout(async () => {
@@ -30,7 +32,7 @@ function renderStops() {
         } catch { /* arama servisi yoksa bos liste */ }
         if (mine !== seq) return;
         items = list; sel = 0; show();
-      }, 250);
+      }, 200);
     };
     input.onkeydown = (e) => {
       if (sug.hidden || !items.length) return;
@@ -61,7 +63,12 @@ function startFrom(s) {
 async function compute(fit) {
   const mine = ++routeReq;
   auto = null; pts = [];
-  if (stops.some((s) => !s)) { $('routeinfo').innerHTML = ''; return drawRoute(); }
+  if (stops.some((s) => !s)) {
+    $('routeinfo').innerHTML = '';
+    $('total').innerHTML = '';
+    $('legs').innerHTML = '';
+    return drawRoute();
+  }
   $('routeinfo').textContent = 'Rota hesaplanıyor…';
   drawRoute();
   const q = new URLSearchParams({ pts: stops.map((s) => `${s.lat},${s.lon}`).join(';'), eca: $('eca').value });
@@ -73,7 +80,7 @@ async function compute(fit) {
   auto = r;
   pts = r.legs.flatMap((l, i) => (i ? l.pts.slice(1) : l.pts));
   drawRoute();
-  if (fit && map) map.fitBounds(L.latLngBounds(pts), { paddingTopLeft: [innerWidth > 700 ? 410 : 20, 60], paddingBottomRight: [60, 60] });
+  if (fit && map && pts.length) map.fitBounds(L.latLngBounds(pts), { paddingTopLeft: [innerWidth > 700 ? 410 : 20, 60], paddingBottomRight: [60, 60] });
 }
 
 const duration = (h) => { const m = Math.round(h * 60); return `${Math.floor(m / 1440)} gün ${Math.floor((m % 1440) / 60)} sa ${m % 60} dk`; };
@@ -181,7 +188,17 @@ $('m-auto').onclick = () => setRouteMode('auto');
 $('m-manual').onclick = () => setRouteMode('manual');
 $('addstop').onclick = () => { if (stops.length < 12) { stops.splice(stops.length - 1, 0, null); renderStops(); compute(); } };
 $('swap').onclick = () => { stops.reverse(); renderStops(); compute(); };
-$('newroute').onclick = () => { stops = [null, null]; renderStops(); compute(); };
+$('newroute').onclick = () => {
+  routeReq++;
+  auto = null;
+  pts = [];
+  stops = [null, null];
+  $('routeinfo').innerHTML = '';
+  $('total').innerHTML = '';
+  $('legs').innerHTML = '';
+  renderStops();
+  drawRoute();
+};
 $('eca').onchange = () => compute();
 $('speed').addEventListener('input', showInfo);
 $('depart').addEventListener('input', showInfo);
