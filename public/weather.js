@@ -4,6 +4,7 @@ const SCALES = {
   wave: { unit: 'metre', stops: [[0, [96, 150, 196]], [0.5, [50, 160, 184]], [1, [56, 164, 128]], [1.5, [142, 176, 66]], [2, [222, 176, 40]], [3, [224, 108, 44]], [4, [198, 46, 72]], [6, [140, 40, 130]], [9, [80, 30, 100]]] },
 };
 SCALES.gust = SCALES.wind;
+SCALES.swell = SCALES.wave;
 
 function colorOf(mode, v) {
   const st = SCALES[mode].stops;
@@ -15,7 +16,7 @@ function colorOf(mode, v) {
 
 const WX_TTL_MS = 30 * 60 * 1000; // 30 dk
 const WX_BACKOFF_MS = 90 * 1000; // 429 sonrasi 90 sn bekleme
-const WX_STORAGE_PREFIX = 'rotadalga_wx_v2_';
+const WX_STORAGE_PREFIX = 'rotadalga_wx_v3_';
 const cache = new Map();
 const inflight = new Map();
 const backoffUntil = { sea: 0, air: 0 };
@@ -72,7 +73,7 @@ async function fetchHours(kind, points, opts = {}) {
   if (inflight.has(key)) return inflight.get(key);
 
   const baseUrl = kind === 'sea'
-    ? `https://marine-api.open-meteo.com/v1/marine?latitude=${lat}&longitude=${lon}&hourly=wave_height,wave_direction,wave_period`
+    ? `https://marine-api.open-meteo.com/v1/marine?latitude=${lat}&longitude=${lon}&hourly=wave_height,wave_direction,wave_period,swell_wave_height,swell_wave_direction,swell_wave_period`
     : `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&hourly=wind_speed_10m,wind_direction_10m,wind_gusts_10m&wind_speed_unit=kn`;
 
   const task = (async () => {
@@ -143,6 +144,9 @@ function atTime(w, ms) {
     wave: pickHour(w?.sea, 'wave_height', ms),
     per: pickHour(w?.sea, 'wave_period', ms),
     wdir: pickHour(w?.sea, 'wave_direction', ms),
+    swell: pickHour(w?.sea, 'swell_wave_height', ms),
+    sper: pickHour(w?.sea, 'swell_wave_period', ms),
+    sdir: pickHour(w?.sea, 'swell_wave_direction', ms),
     wind: pickHour(w?.air, 'wind_speed_10m', ms),
     dir: pickHour(w?.air, 'wind_direction_10m', ms),
     gust: pickHour(w?.air, 'wind_gusts_10m', ms),
@@ -166,6 +170,8 @@ function createWeatherLayer(map, onTime) {
   const size = () => { const s = map.getSize(); for (const c of [field, flow]) if (c.width !== s.x || c.height !== s.y) { c.width = s.x; c.height = s.y; } return s; };
   const clear = () => { for (const c of [field, flow]) c.getContext('2d').clearRect(0, 0, c.width, c.height); };
 
+  const isSeaMode = (m) => m === 'wave' || m === 'swell';
+
   async function load() {
     const mine = ++run;
     if (!mode) return;
@@ -175,7 +181,7 @@ function createWeatherLayer(map, onTime) {
       points.push({ lat: Math.max(-78, Math.min(80, ll.lat)), lon: ll.lng });
     }
     onTime('Hava alınıyor…');
-    const kind = mode === 'wave' ? 'sea' : 'air';
+    const kind = isSeaMode(mode) ? 'sea' : 'air';
     try {
       const data = await fetchHours(kind, points, { step: 0.5 });
       if (mine !== run) return;
@@ -198,9 +204,13 @@ function createWeatherLayer(map, onTime) {
 
   function draw() {
     clear();
-    if (!mode || !grid || (grid.kind === 'sea') !== (mode === 'wave')) return;
+    if (!mode || !grid || (grid.kind === 'sea') !== isSeaMode(mode)) return;
     onTime(null);
-    const [vk, dk] = mode === 'wave' ? ['wave_height', 'wave_direction'] : [mode === 'gust' ? 'wind_gusts_10m' : 'wind_speed_10m', 'wind_direction_10m'];
+    const [vk, dk] = mode === 'wave'
+      ? ['wave_height', 'wave_direction']
+      : mode === 'swell'
+        ? ['swell_wave_height', 'swell_wave_direction']
+        : [mode === 'gust' ? 'wind_gusts_10m' : 'wind_speed_10m', 'wind_direction_10m'];
     values = grid.data.map((h) => {
       const v = pickHour(h, vk, hour), d = pickHour(h, dk, hour);
       if (v == null || d == null) return null;
@@ -220,7 +230,7 @@ function createWeatherLayer(map, onTime) {
     ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(small, 0, 0, s.x, s.y);
     ctx.globalAlpha = 1;
-    if (land) drawLand(ctx, mode === 'wave');
+    if (land) drawLand(ctx, isSeaMode(mode));
   }
 
   function drawLand(ctx, cut) {
@@ -267,7 +277,7 @@ function createWeatherLayer(map, onTime) {
     for (const p of parts) {
       const c = sample(p.x, p.y);
       if (--p.life < 0 || !c || p.x < 0 || p.y < 0 || p.x > W || p.y > H) { Object.assign(p, spawn()); continue; }
-      const step = mode === 'wave' ? 0.25 + Math.min(c.v, 6) * 0.2 : 0.3 + Math.min(c.v, 50) * 0.07;
+      const step = isSeaMode(mode) ? 0.25 + Math.min(c.v, 6) * 0.2 : 0.3 + Math.min(c.v, 50) * 0.07;
       ctx.moveTo(p.x, p.y);
       p.x += c.u * step; p.y += c.w * step;
       ctx.lineTo(p.x, p.y);
