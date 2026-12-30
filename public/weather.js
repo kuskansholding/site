@@ -14,9 +14,9 @@ function colorOf(mode, v) {
   return ca.map((c, k) => c + (cb[k] - c) * f);
 }
 
-const WX_TTL_MS = 30 * 60 * 1000; // 30 dk
-const WX_BACKOFF_MS = 90 * 1000; // 429 sonrasi 90 sn bekleme
-const WX_STORAGE_PREFIX = 'rotadalga_wx_v3_';
+const WX_TTL_MS = 60 * 60 * 1000; // 60 dk (429 onleme)
+const WX_BACKOFF_MS = 60 * 1000; // 429 sonrasi 60 sn bekleme
+const WX_STORAGE_PREFIX = 'rotadalga_wx_v4_';
 const cache = new Map();
 const inflight = new Map();
 const backoffUntil = { sea: 0, air: 0 };
@@ -51,15 +51,16 @@ function normalizeHourly(d) {
 
 async function fetchHours(kind, points, opts = {}) {
   const step = opts.step ?? 0.25;
+  const days = opts.days ?? 7;
   const lat = points.map((p) => snapCoord(p.lat, step)).join(',');
   const lon = points.map((p) => snapCoord((((p.lon + 540) % 360) - 180), step)).join(',');
-  const key = `${kind}:${lat}:${lon}`;
+  const key = `${kind}:${days}:${lat}:${lon}`;
   const now = Date.now();
 
-  const mem = cache.get(key);
+  const mem = cache.get(key) || (days < 7 ? cache.get(`${kind}:7:${lat}:${lon}`) : null);
   if (mem && now - mem.at < WX_TTL_MS) return mem.data;
 
-  const disk = !mem ? readWxStorage(key) : null;
+  const disk = !mem ? (readWxStorage(key) || (days < 7 ? readWxStorage(`${kind}:7:${lat}:${lon}`) : null)) : null;
   const fallback = mem || disk;
   if (disk) cache.set(key, disk);
   if (disk && now - disk.at < WX_TTL_MS) return disk.data;
@@ -78,7 +79,7 @@ async function fetchHours(kind, points, opts = {}) {
 
   const task = (async () => {
     try {
-      const r = await fetch(baseUrl + '&forecast_days=7&timeformat=unixtime', { signal: AbortSignal.timeout(15000) });
+      const r = await fetch(`${baseUrl}&forecast_days=${days}&timeformat=unixtime`, { signal: AbortSignal.timeout(15000) });
       if (r.status === 429) {
         backoffUntil[kind] = Date.now() + WX_BACKOFF_MS;
         if (fallback) return fallback.data;
@@ -153,7 +154,7 @@ function atTime(w, ms) {
   };
 }
 
-const NX = 9, NY = 6;
+const NX = 5, NY = 4;
 function createWeatherLayer(map, onTime) {
   const pane = map.getContainer();
   const make = (z) => {
@@ -171,10 +172,12 @@ function createWeatherLayer(map, onTime) {
   const clear = () => { for (const c of [field, flow]) c.getContext('2d').clearRect(0, 0, c.width, c.height); };
 
   const isSeaMode = (m) => m === 'wave' || m === 'swell';
+  let loadedDays = 3;
 
-  async function load() {
+  async function load(forceDays) {
     const mine = ++run;
     if (!mode) return;
+    const needDays = forceDays || (hour - Date.now() > 60 * 3600 * 1000 ? 7 : 3);
     const s = size(), points = [];
     for (let y = 0; y < NY; y++) for (let x = 0; x < NX; x++) {
       const ll = map.containerPointToLatLng([(s.x * x) / (NX - 1), (s.y * y) / (NY - 1)]);
@@ -183,8 +186,9 @@ function createWeatherLayer(map, onTime) {
     onTime('Hava alınıyor…');
     const kind = isSeaMode(mode) ? 'sea' : 'air';
     try {
-      const data = await fetchHours(kind, points, { step: 0.5 });
+      const data = await fetchHours(kind, points, { step: 1.5, days: needDays });
       if (mine !== run) return;
+      loadedDays = needDays;
       grid = { kind, data };
       draw();
     } catch (e) { if (mine === run) onTime(e.message); }
@@ -292,14 +296,30 @@ function createWeatherLayer(map, onTime) {
   const reset = () => { parts = Array.from({ length: Math.min(850, Math.round((flow.width * flow.height) / 1400)) }, spawn); };
 
   map.on('movestart zoomstart', () => { clear(); values = []; });
-  map.on('moveend', () => { if (!mode) return; clearTimeout(timer); draw(); grid = null; values = []; clear(); timer = setTimeout(() => load().then(reset), 1200); });
+  map.on('moveend', () => { if (!mode) return; clearTimeout(timer); draw(); grid = null; values = []; clear(); timer = setTimeout(() => load().then(reset), 2000); });
   return {
     setMode(m) {
-      mode = m; grid = null; values = []; clear(); run++;
+      const prevKind = isSeaMode(mode) ? 'sea' : 'air';
+      const nextKind = isSeaMode(m) ? 'sea' : 'air';
+      mode = m;
       cancelAnimationFrame(frame);
-      if (!m) return;
-      size(); reset(); animate(); load();
+      if (!m) { grid = null; values = []; clear(); run++; return; }
+      size(); reset(); animate();
+      // Ayni veri turunde (orn. Ruzgar <-> Ani ruzgar veya Dalga <-> Olu dalga) tekrar API istegi atma!
+      if (grid && grid.kind === nextKind && prevKind === nextKind) {
+        draw();
+      } else {
+        grid = null; values = []; clear(); run++;
+        load();
+      }
     },
-    setTime(ms) { hour = ms; draw(); },
+    setTime(ms) {
+      hour = ms;
+      if (mode && ms - Date.now() > 60 * 3600 * 1000 && loadedDays < 7) {
+        load(7);
+      } else {
+        draw();
+      }
+    },
   };
 }
