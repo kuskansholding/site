@@ -609,7 +609,7 @@ function drawRoute() {
       .addTo(routeLayer);
     if (!i) return;
     const L1 = legInfo(pts[i - 1], p), mid = along(pts[i - 1], p, 0.5);
-    L.marker(mid, { draggable: true, icon: midIcon })
+    L.marker(mid, { draggable: true, icon: midIcon() })
       .bindTooltip(`${L1.dist.toFixed(1)} mil · ${String(Math.round(L1.brg)).padStart(3, '0')}°`, { permanent: pts.length < 25, direction: 'top', className: 'leg' })
       .on('dragend', (e) => { const ll = e.target.getLatLng(); pts.splice(i, 0, { lat: ll.lat, lon: ll.lng }); drawRoute(); })
       .addTo(routeLayer);
