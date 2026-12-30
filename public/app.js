@@ -988,14 +988,16 @@ renderSaved();
     const pop = L.popup().setLatLng(e.latlng).setContent('Hava alınıyor…').openOn(map);
     try {
       const [w] = await weather([p]), t = mode ? sliderTime() : Math.floor(Date.now() / HOUR) * HOUR, x = atTime(w, t);
-      if (mode === 'wind' || mode === 'gust') {
-        pop.setContent(`<b>Rüzgar:</b> ${num(x.wind)} kn ${arrow(x.dir)} (hamle ${num(x.gust)} kn)`);
+      if (mode === 'wind') {
+        pop.setContent(`<div class="wx-pop"><small>RÜZGAR</small><b>${num(x.wind, 1)} kn ${arrow(x.dir)}</b></div>`);
+      } else if (mode === 'gust') {
+        pop.setContent(`<div class="wx-pop"><small>ANİ RÜZGAR</small><b>${num(x.gust, 1)} kn ${arrow(x.dir)}</b></div>`);
       } else if (mode === 'wave') {
-        pop.setContent(`<b>Dalga:</b> ${num(x.wave, 1)} m ${arrow(x.wdir)} · ${num(x.per)} sn<br><b>Ölü dalga (Swell 1):</b> ${num(x.swell, 1)} m ${arrow(x.sdir)} · ${num(x.sper)} sn`);
+        pop.setContent(`<div class="wx-pop"><small>DALGA</small><b>${num(x.wave, 1)} m ${arrow(x.wdir)}</b><span>Periyot ${num(x.per, 1)} sn</span></div>`);
       } else if (mode === 'swell') {
-        pop.setContent(`<b>Ölü dalga (Swell 1):</b> ${num(x.swell, 1)} m ${arrow(x.sdir)} · ${num(x.sper)} sn`);
+        pop.setContent(`<div class="wx-pop"><small>ÖLÜ DALGA (SWELL 1)</small><b>${num(x.swell, 1)} m ${arrow(x.sdir)}</b><span>Periyot ${num(x.sper, 1)} sn</span></div>`);
       } else {
-        pop.setContent(`<b>${p.lat.toFixed(3)}, ${e.latlng.wrap().lng.toFixed(3)}</b>`);
+        pop.setContent(`<div class="wx-pop"><small>KONUM</small><b>${p.lat.toFixed(4)}, ${e.latlng.wrap().lng.toFixed(4)}</b></div>`);
       }
     } catch (err) { pop.setContent(esc(err.message)); }
   });
