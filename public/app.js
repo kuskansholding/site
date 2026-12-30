@@ -484,7 +484,7 @@ $('search').oninput = () => {
     try {
       const [a, b] = await Promise.all([
         fetch('/api/find?q=' + encodeURIComponent(q), { signal }).then((r) => r.json()).catch(() => ({})),
-        isNum ? Promise.resolve({}) : fetch('https://geocoding-api.open-meteo.com/v1/search?count=5&language=tr&name=' + encodeURIComponent(q), { signal }).then((r) => r.json()).catch(() => ({})),
+        isNum ? Promise.resolve({}) : fetch('/api/ports?q=' + encodeURIComponent(q), { signal }).then((r) => r.json()).catch(() => ({})),
       ]);
       if (mine !== searchRun) return;
       searchItems = [
@@ -501,11 +501,11 @@ $('search').oninput = () => {
             go: () => goShip(s),
           };
         }),
-        ...(b.results || []).map((r) => ({
+        ...(b.ports || []).slice(0, 6).map((p) => ({
           html:
-            `<div class="res-top"><span class="res-name">⚓ ${esc(r.name)}</span><span class="res-badge">KONUM</span></div>` +
-            `<div class="res-sub">${esc([r.admin1, r.country].filter(Boolean).join(', '))}</div>`,
-          go: () => map.setView([r.latitude, r.longitude], 12),
+            `<div class="res-top"><span class="res-name">⚓ ${esc(p.name)}</span><span class="res-badge port">LİMAN</span></div>` +
+            `<div class="res-sub">${esc([p.code, p.country].filter(Boolean).join(' · '))}</div>`,
+          go: () => map.setView([p.lat, p.lon], 12),
         })),
       ];
       searchSel = -1;
