@@ -341,31 +341,103 @@ async function loadShips() {
 }
 
 /* ---------- Arama ---------- */
-let searchTimer, searchRun = 0;
+let searchTimer, searchRun = 0, searchAbort = null, searchItems = [], searchSel = -1;
+
+function renderSearchHighlight() {
+  [...$('results').children].forEach((el, i) => el.classList.toggle('sel', i === searchSel));
+  const active = $('results').children[searchSel];
+  if (active) active.scrollIntoView({ block: 'nearest' });
+}
+
+function pickSearchItem(i) {
+  const item = searchItems[i];
+  if (!item) return;
+  $('results').hidden = true;
+  searchSel = -1;
+  item.go();
+}
+
+$('search').onkeydown = (e) => {
+  if ($('results').hidden || !searchItems.length) {
+    if (e.key === 'Escape') { $('results').hidden = true; $('search').blur(); }
+    return;
+  }
+  if (e.key === 'ArrowDown') {
+    e.preventDefault();
+    searchSel = (searchSel + 1) % searchItems.length;
+    renderSearchHighlight();
+  } else if (e.key === 'ArrowUp') {
+    e.preventDefault();
+    searchSel = (searchSel - 1 + searchItems.length) % searchItems.length;
+    renderSearchHighlight();
+  } else if (e.key === 'Enter') {
+    e.preventDefault();
+    pickSearchItem(searchSel >= 0 ? searchSel : 0);
+  } else if (e.key === 'Escape') {
+    $('results').hidden = true;
+    searchSel = -1;
+  }
+};
+
+document.addEventListener('click', (e) => {
+  if (!e.target.closest('.searchbox')) $('results').hidden = true;
+});
+
 $('search').oninput = () => {
   clearTimeout(searchTimer);
   const q = $('search').value.trim(), mine = ++searchRun;
-  if (q.length < 3) { $('results').hidden = true; return; }
+  if (q.length < 3) {
+    searchAbort?.abort();
+    searchItems = [];
+    searchSel = -1;
+    $('results').hidden = true;
+    return;
+  }
   searchTimer = setTimeout(async () => {
-    const [a, b] = await Promise.all([
-      fetch('/api/find?q=' + encodeURIComponent(q)).then((r) => r.json()).catch(() => ({})),
-      fetch('https://geocoding-api.open-meteo.com/v1/search?count=5&language=tr&name=' + encodeURIComponent(q)).then((r) => r.json()).catch(() => ({})),
-    ]);
-    if (mine !== searchRun) return;
-    const items = [
-      ...(a.ships || []).map((s) => ({
-        label: `▲ ${s.name || s.mmsi}${s.source === 'catalog' ? ' · son kayıt' : ''}`,
-        go: () => goShip(s),
-      })),
-      ...(b.results || []).map((r) => ({
-        label: `⚓ ${r.name} ${r.country ? '· ' + r.country : ''}`,
-        go: () => map.setView([r.latitude, r.longitude], 12),
-      })),
-    ];
-    $('results').innerHTML = items.map((x) => `<div>${esc(x.label)}</div>`).join('') || '<div>Sonuç yok</div>';
-    $('results').hidden = false;
-    [...$('results').children].forEach((el, i) => (el.onclick = () => { $('results').hidden = true; items[i]?.go(); }));
-  }, 400);
+    searchAbort?.abort();
+    searchAbort = new AbortController();
+    const { signal } = searchAbort;
+    const isNum = /^\d+$/.test(q);
+    try {
+      const [a, b] = await Promise.all([
+        fetch('/api/find?q=' + encodeURIComponent(q), { signal }).then((r) => r.json()).catch(() => ({})),
+        isNum ? Promise.resolve({}) : fetch('https://geocoding-api.open-meteo.com/v1/search?count=5&language=tr&name=' + encodeURIComponent(q), { signal }).then((r) => r.json()).catch(() => ({})),
+      ]);
+      if (mine !== searchRun) return;
+      searchItems = [
+        ...(a.ships || []).map((s) => {
+          const fl = flagOf(s);
+          const tp = typeOf(s.type);
+          const meta = [fl, tp[1] !== 'Diğer / bilinmiyor' ? tp[1] : null, s.imo ? `IMO ${s.imo}` : null, `MMSI ${s.mmsi}`, s.call || null].filter(Boolean).join(' · ');
+          const live = s.source === 'live';
+          return {
+            html:
+              `<div class="res-top"><span class="res-name"><i style="color:${tp[2]}">▲</i> ${esc(s.name || s.mmsi)}</span>` +
+              `<span class="res-badge ${live ? 'live' : ''}">${live ? 'CANLI' : 'KATALOG'}</span></div>` +
+              `<div class="res-sub">${esc(meta)}</div>`,
+            go: () => goShip(s),
+          };
+        }),
+        ...(b.results || []).map((r) => ({
+          html:
+            `<div class="res-top"><span class="res-name">⚓ ${esc(r.name)}</span><span class="res-badge">KONUM</span></div>` +
+            `<div class="res-sub">${esc([r.admin1, r.country].filter(Boolean).join(', '))}</div>`,
+          go: () => map.setView([r.latitude, r.longitude], 12),
+        })),
+      ];
+      searchSel = -1;
+      $('results').innerHTML = searchItems.length
+        ? searchItems.map((x) => `<div class="res-item">${x.html}</div>`).join('')
+        : '<div class="res-empty">Sonuç bulunamadı</div>';
+      $('results').hidden = false;
+      [...$('results').children].forEach((el, i) => {
+        el.onmouseenter = () => { searchSel = i; renderSearchHighlight(); };
+        el.onclick = () => pickSearchItem(i);
+      });
+    } catch (e) {
+      if (e?.name === 'AbortError') return;
+    }
+  }, 180);
 };
 $('keybtn').onclick = async () => {
   const key = prompt('AIS anahtarını yapıştır:');
